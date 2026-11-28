@@ -62,7 +62,7 @@ class GymViewModel(
     var aiModel by mutableStateOf(uiPrefs.getString("ai_model", FALLBACK_MODEL) ?: FALLBACK_MODEL); private set
     var models by mutableStateOf(DEFAULT_MODELS); private set
     // Cada fuente (API Key propia / servicio incluido) tiene su propia lista y su propio modelo elegido.
-    private var ownModels = DEFAULT_MODELS
+    private var ownModels = listOf(localProvider.defaultModel)
     private var accountModels: List<String> = emptyList()
     var modelsLoading by mutableStateOf(false); private set
     var modelsMessage by mutableStateOf<String?>(null); private set
@@ -179,9 +179,9 @@ class GymViewModel(
             if (accountModels.isEmpty()) refreshModels()
         } else {
             models = ownModels
-            aiModel = uiPrefs.getString("ai_model_${localProvider.id}", null)
+            val savedModel = uiPrefs.getString("ai_model_${localProvider.id}", null)
                 ?: uiPrefs.getString("ai_model_own", null)
-                ?: localProvider.defaultModel
+            aiModel = savedModel?.takeIf { it in ownModels } ?: localProvider.defaultModel
             hasApiKey = vault.hasKey(localProvider.id)
         }
     }
@@ -191,7 +191,8 @@ class GymViewModel(
         uiPrefs.edit().putString("local_ai_provider", localProvider.id).apply()
         ownModels = listOf(localProvider.defaultModel)
         models = ownModels
-        aiModel = uiPrefs.getString("ai_model_${localProvider.id}", null) ?: localProvider.defaultModel
+        val savedModel = uiPrefs.getString("ai_model_${localProvider.id}", null)
+        aiModel = savedModel?.takeIf { it in ownModels } ?: localProvider.defaultModel
         hasApiKey = vault.hasKey(localProvider.id)
         modelsMessage = null
         keyMessage = null
@@ -215,7 +216,7 @@ class GymViewModel(
                     if (forBackend == useBackend) {
                         models = list
                         // Con el servicio incluido solo valen los modelos que el backend permite.
-                        if (forBackend && aiModel !in list) updateModel(list.first())
+                        if (aiModel !in list) updateModel(list.first())
                     }
                 }
                 modelsMessage = "${list.size} modelos disponibles."
