@@ -218,18 +218,41 @@ private val quickPrompts = listOf(
 @Composable
 fun ChatScreen(vm: GymViewModel) {
     var input by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) runCatching {
+            context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(vm.exportChatJson()) }
+                ?: error("No se pudo abrir el archivo de destino.")
+        }.onFailure { vm.reportChatError("No se pudo exportar el chat: ${it.message}") }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runCatching {
+            val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                ?: error("No se pudo leer el archivo.")
+            vm.importChatJson(content)
+        }.onFailure { vm.reportChatError("No se pudo leer el chat: ${it.message}") }
+    }
     val listState = rememberLazyListState()
     val count = vm.messages.size + if (vm.busy) 1 else 0
     LaunchedEffect(count) { if (count > 0) listState.animateScrollToItem(count - 1) }
 
     Column(Modifier.fillMaxSize().imePadding()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                listOfNotNull("Modelo: ${vm.aiModel}", vm.quotaText.takeIf { vm.useBackend }).joinToString(" · "),
-                modifier = Modifier.weight(1f),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelLarge,
-            )
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("${vm.aiModel}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                if (vm.useBackend && vm.quotaText != null) {
+                    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(50)) {
+                        Text(vm.quotaText ?: "", modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
+            }
+            IconButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/json", "*/*")) }) {
+                Icon(Icons.Rounded.FileOpen, "Importar chat")
+            }
+            IconButton(onClick = { exportLauncher.launch("GymCoachAI-chat.json") }, enabled = vm.messages.isNotEmpty()) {
+                Icon(Icons.Rounded.FileDownload, "Exportar chat")
+            }
             IconButton(onClick = { vm.clearChat() }, enabled = vm.messages.isNotEmpty()) {
                 Icon(Icons.Rounded.DeleteSweep, "Borrar conversación")
             }

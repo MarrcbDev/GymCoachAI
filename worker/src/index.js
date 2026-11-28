@@ -152,7 +152,7 @@ export default {
     if (auth.error) return json({ error: auth.error.message }, auth.error.status);
 
     const allowed = (env.ALLOWED_MODELS || "gpt-4o-mini").split(",").map((m) => m.trim()).filter(Boolean);
-    const dailyLimit = parseInt(env.DAILY_LIMIT || "30", 10);
+    const dailyLimit = parseInt(env.DAILY_LIMIT || "20", 10);
 
     if (request.method === "GET" && path === "/models") return json({ models: allowed });
     if (request.method !== "POST" || path !== "/chat") return json({ error: "Ruta no encontrada." }, 404);

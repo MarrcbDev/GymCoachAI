@@ -22,7 +22,7 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-data class ChatLine(val id: Long, val role: String, val content: String, val suggestions: List<JSONObject> = emptyList())
+data class ChatLine(val id: Long, val role: String, val content: String, val suggestions: List<JSONObject> = emptyList(), val createdAt: Long = System.currentTimeMillis())
 
 val DEFAULT_MODELS = listOf("gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1")
 private const val FALLBACK_MODEL = "gpt-4o-mini"
@@ -134,7 +134,7 @@ class GymViewModel(
                 }
             }
             messages = runCatching {
-                dao.messages().map { ChatLine(it.id, it.role, it.content, parseSuggestions(it.suggestions)) }
+                dao.messages().map { ChatLine(it.id, it.role, it.content, parseSuggestions(it.suggestions), it.createdAt) }
             }.getOrDefault(emptyList())
             hasApiKey = vault.hasKey()
             loading = false
@@ -363,10 +363,69 @@ class GymViewModel(
     }
 
     // ───────── coach IA ─────────
+    fun reportChatError(text: String) { chatError = text }
+
     fun clearChat() = viewModelScope.launch {
         dao.clearChat()
         messages = emptyList()
         chatError = null
+    }
+
+    /** Exporta la conversación local en un JSON portable; no incluye claves ni datos de cuenta. */
+    fun exportChatJson(): String {
+        val root = JSONObject()
+            .put("format", "gymcoachai-chat")
+            .put("version", 1)
+            .put("exportedAt", System.currentTimeMillis())
+        val items = JSONArray()
+        messages.forEach { line ->
+            items.put(JSONObject()
+                .put("role", line.role)
+                .put("content", line.content)
+                .put("createdAt", line.createdAt)
+                .put("suggestions", JSONArray(line.suggestions.map { it.toString() })))
+        }
+        root.put("messages", items)
+        return root.toString(2)
+    }
+
+    /** Importa y reemplaza la conversación visible, conservando el historial para dar continuidad al coach. */
+    fun importChatJson(raw: String) = viewModelScope.launch {
+        runCatching {
+            val root = JSONObject(raw)
+            require(root.optString("format") == "gymcoachai-chat") { "El archivo no es una exportación de GymCoachAI." }
+            require(root.optInt("version") == 1) { "La versión del archivo no es compatible." }
+            val array = root.optJSONArray("messages") ?: error("El archivo no contiene mensajes.")
+            require(array.length() <= 5000) { "El chat supera el máximo de 5000 mensajes." }
+            val imported = (0 until array.length()).map { index ->
+                val item = array.getJSONObject(index)
+                val role = item.optString("role")
+                require(role == "user" || role == "assistant") { "El archivo contiene un rol no válido." }
+                val content = item.optString("content")
+                require(content.isNotBlank() && content.length <= 100_000) { "El archivo contiene un mensaje vacío o demasiado largo." }
+                val suggestionsArray = item.optJSONArray("suggestions") ?: JSONArray()
+                val suggestions = JSONArray()
+                for (i in 0 until suggestionsArray.length()) {
+                    val value = suggestionsArray.opt(i)
+                    if (value is JSONObject) suggestions.put(value)
+                    else if (value is String) runCatching { suggestions.put(JSONObject(value)) }
+                }
+                ChatMessageEntity(
+                    role = role,
+                    content = content,
+                    createdAt = item.optLong("createdAt", System.currentTimeMillis()),
+                    suggestions = suggestions.toString().takeIf { suggestions.length() > 0 } ?: "",
+                )
+            }
+            require(imported.isNotEmpty()) { "La conversación está vacía." }
+            dao.clearChat()
+            imported.forEach { dao.addMessage(it) }
+            messages = dao.messages().map { ChatLine(it.id, it.role, it.content, parseSuggestions(it.suggestions), it.createdAt) }
+            chatError = null
+            message = "Chat importado. Puedes continuar la conversación con su contexto anterior."
+        }.onFailure { error ->
+            chatError = "No se pudo importar el chat: ${error.message ?: "archivo inválido"}"
+        }
     }
 
     fun send(text: String) {
