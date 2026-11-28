@@ -334,6 +334,7 @@ fun ChatScreen(vm: GymViewModel) {
 
 // ───────────────────────────── Ajustes ─────────────────────────────
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(vm: GymViewModel) {
     var keyInput by remember { mutableStateOf("") }
