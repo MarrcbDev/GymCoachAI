@@ -12,7 +12,7 @@ import { DurableObject } from "cloudflare:workers";
 
 const JWKS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 const MAX_MESSAGES = 20;
-const MAX_USER_CHARS = 2000;        // mensaje nuevo del usuario
+const MAX_USER_CHARS = 150;         // plan gratuito: máximo 150 caracteres por mensaje
 const MAX_HISTORY_CHARS = 6000;     // mensajes anteriores (respuestas largas del coach); se recortan, no se rechazan
 const MAX_SYSTEM_CHARS = 8000;
 

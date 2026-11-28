@@ -55,6 +55,7 @@ class GymViewModel(
     // ───────── chat / IA ─────────
     var messages by mutableStateOf<List<ChatLine>>(emptyList()); private set
     var hasApiKey by mutableStateOf(false); private set
+    var localProvider by mutableStateOf(LocalAiProvider.fromId(uiPrefs.getString("local_ai_provider", "openai") ?: "openai")); private set
     var keyMessage by mutableStateOf<String?>(null); private set
     var busy by mutableStateOf(false); private set
     var chatError by mutableStateOf<String?>(null); private set
@@ -136,7 +137,7 @@ class GymViewModel(
             messages = runCatching {
                 dao.messages().map { ChatLine(it.id, it.role, it.content, parseSuggestions(it.suggestions), it.createdAt) }
             }.getOrDefault(emptyList())
-            hasApiKey = vault.hasKey()
+            hasApiKey = vault.hasKey(localProvider.id)
             loading = false
             account?.let { startAutoSync(it.uid); syncNow() }
         }
@@ -160,7 +161,9 @@ class GymViewModel(
 
     fun updateModel(value: String) {
         aiModel = value
-        uiPrefs.edit().putString(modelPrefKey, value.trim()).apply()
+        val edit = uiPrefs.edit().putString(modelPrefKey, value.trim())
+        if (!useBackend) edit.putString("ai_model_${localProvider.id}", value.trim())
+        edit.apply()
     }
 
     /**
@@ -176,9 +179,22 @@ class GymViewModel(
             if (accountModels.isEmpty()) refreshModels()
         } else {
             models = ownModels
-            aiModel = uiPrefs.getString("ai_model_own", null)
-                ?: uiPrefs.getString("ai_model", null) ?: FALLBACK_MODEL
+            aiModel = uiPrefs.getString("ai_model_${localProvider.id}", null)
+                ?: uiPrefs.getString("ai_model_own", null)
+                ?: localProvider.defaultModel
+            hasApiKey = vault.hasKey(localProvider.id)
         }
+    }
+
+    fun updateLocalProvider(providerId: String) {
+        localProvider = LocalAiProvider.fromId(providerId)
+        uiPrefs.edit().putString("local_ai_provider", localProvider.id).apply()
+        ownModels = listOf(localProvider.defaultModel)
+        models = ownModels
+        aiModel = uiPrefs.getString("ai_model_${localProvider.id}", null) ?: localProvider.defaultModel
+        hasApiKey = vault.hasKey(localProvider.id)
+        modelsMessage = null
+        keyMessage = null
     }
 
     fun refreshModels() {
@@ -191,7 +207,7 @@ class GymViewModel(
                     val token = auth.idToken() ?: error("Vuelve a iniciar sesión.")
                     BackendClient(BuildConfig.BACKEND_URL).models(token)
                 } else {
-                    OpenAiClient(vault.read()).listModels()
+                    LocalAiClient(localProvider, vault.read(localProvider.id)).listModels()
                 }
                 if (list.isNotEmpty()) {
                     if (forBackend) accountModels = list else ownModels = list
@@ -212,8 +228,8 @@ class GymViewModel(
 
     /** Devuelve true si la clave se guardó. Una clave inválida no cierra la app. */
     fun saveApiKey(value: String): Boolean {
-        val result = runCatching { vault.save(value.trim()) }
-        hasApiKey = vault.hasKey()
+        val result = runCatching { vault.save(localProvider.id, value.trim()) }
+        hasApiKey = vault.hasKey(localProvider.id)
         keyMessage = result.exceptionOrNull()?.let { it.message ?: "No se pudo guardar la clave." }
         return result.isSuccess
     }
@@ -432,6 +448,10 @@ class GymViewModel(
         viewModelScope.launch {
             val t = text.trim()
             if (t.isEmpty() || busy) return@launch
+            if (useBackend && t.length > 150) {
+                chatError = "La versión gratuita permite hasta 150 caracteres por mensaje (${t.length}/150). Usa tu propia API Key para mensajes más largos."
+                return@launch
+            }
             chatError = null
             val userId = dao.addMessage(ChatMessageEntity(role = "user", content = t))
             messages = messages + ChatLine(userId, "user", t)
@@ -447,8 +467,8 @@ class GymViewModel(
                     quotaText = reply.remaining?.let { "Te quedan $it de ${reply.limit ?: "?"} mensajes hoy" }
                     AiAssistant.parse(reply.content)
                 } else {
-                    val key = vault.read()
-                    AiAssistant.parse(OpenAiClient(key).chat(model, listOf("system" to prompt) + history))
+                    val key = vault.read(localProvider.id)
+                    AiAssistant.parse(LocalAiClient(localProvider, key).chat(model, listOf("system" to prompt) + history))
                 }
 
                 val done = parsed.actions.mapNotNull { applyAction(it) }

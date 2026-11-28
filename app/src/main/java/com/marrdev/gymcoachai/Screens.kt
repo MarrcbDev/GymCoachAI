@@ -266,8 +266,8 @@ fun ChatScreen(vm: GymViewModel) {
                     Icon(Icons.Rounded.VpnKey, null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        if (vm.authAvailable && vm.account == null) "Inicia sesión o pega tu API Key de OpenAI en Ajustes."
-                        else "Falta tu API Key de OpenAI. Pégala en Ajustes.",
+                        if (vm.authAvailable && vm.account == null) "Inicia sesión para usar el servicio gratuito o configura una API Key propia en Ajustes."
+                        else "Configura una API Key de ${vm.localProvider.label} en Ajustes o inicia sesión para usar el servicio gratuito.",
                         color = MaterialTheme.colorScheme.onTertiaryContainer,
                     )
                 }
@@ -315,9 +315,12 @@ fun ChatScreen(vm: GymViewModel) {
         vm.chatError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 4.dp)) }
         Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
-                input, { input = it }, Modifier.weight(1f),
+                value = input,
+                onValueChange = { value -> input = if (vm.useBackend) value.take(150) else value },
+                modifier = Modifier.weight(1f),
                 placeholder = { Text("Escribe tu consulta…") },
                 shape = RoundedCornerShape(26.dp), maxLines = 4,
+                supportingText = if (vm.useBackend) ({ Text("${input.length}/150 · versión gratuita") }) else null,
             )
             Spacer(Modifier.width(8.dp))
             FilledIconButton(
@@ -384,10 +387,27 @@ fun SettingsScreen(vm: GymViewModel) {
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        SectionTitle("Tu propia API Key de OpenAI (opcional)")
+        SectionTitle("API Key propia (solo en este dispositivo)")
+        Text("El servicio gratuito de GymCoachAI no cambia. Si configuras una clave propia, las solicitudes se envían directamente al proveedor elegido y no consumen el límite gratuito.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        var providerExpanded by remember { mutableStateOf(false) }
+        ExposedDropdownMenuBox(expanded = providerExpanded, onExpandedChange = { providerExpanded = it }) {
+            OutlinedTextField(
+                value = vm.localProvider.label, onValueChange = {}, readOnly = true,
+                label = { Text("Proveedor de IA") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(providerExpanded) },
+                modifier = Modifier.menuAnchor().fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+            )
+            ExposedDropdownMenu(expanded = providerExpanded, onDismissRequest = { providerExpanded = false }) {
+                LocalAiProvider.entries.forEach { provider ->
+                    DropdownMenuItem(text = { Text(provider.label) }, onClick = {
+                        vm.updateLocalProvider(provider.id); keyInput = ""; providerExpanded = false
+                    })
+                }
+            }
+        }
         OutlinedTextField(
             keyInput, { keyInput = it }, Modifier.fillMaxWidth(),
-            label = { Text("Tu API Key (sk-…)") }, singleLine = true, shape = RoundedCornerShape(16.dp),
+            label = { Text("API Key (${vm.localProvider.keyHint})") }, singleLine = true, shape = RoundedCornerShape(16.dp),
             leadingIcon = { Icon(Icons.Rounded.VpnKey, null) },
             visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
@@ -401,11 +421,11 @@ fun SettingsScreen(vm: GymViewModel) {
         }
         vm.keyMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Text(
-            if (vm.hasApiKey) "API Key guardada en este dispositivo." else "No hay una API Key configurada.",
+            if (vm.hasApiKey) "API Key de ${vm.localProvider.label} guardada en este dispositivo." else "No hay una API Key de ${vm.localProvider.label} configurada.",
             color = if (vm.hasApiKey) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            "La clave se cifra con Android Keystore. Para una app distribuida, un backend sigue siendo la opción más segura.",
+            "Compatible con OpenAI, Claude, Gemini, DeepSeek, OpenRouter y Groq. Cada clave se cifra con Android Keystore y permanece local: no se sube a Firebase ni a Cloudflare.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
         )
     }
