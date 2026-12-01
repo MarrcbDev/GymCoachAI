@@ -1,8 +1,5 @@
 package com.marrdev.gymcoachai
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -217,12 +214,6 @@ private val quickPrompts = listOf(
     "Planifica mi semana de entrenamiento",
     "¿Cómo mejoro mi técnica de sentadilla?",
 )
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
 
 /** Botón / aviso para ganar mensajes viendo un anuncio recompensado. */
 @Composable
