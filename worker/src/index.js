@@ -187,10 +187,22 @@ function derToRaw(der, size = 32) {
 /** GET /ssv?ad_network=…&ad_unit=…&reward_amount=…&timestamp=…&transaction_id=…&user_id=…&signature=…&key_id=… */
 async function handleSsv(url, env) {
   const query = url.search.replace(/^\?/, "");
+  const params = new URLSearchParams(query);
+
+  // AdMob's "Verify URL" tool sends a synthetic probe with these fixed values.
+  // It is not a real rewarded view: acknowledge it without granting quota.
+  // This narrow exception never calls Quota.grant().
+  const isAdMobUrlVerification =
+    params.get("ad_unit") === "1234567890" &&
+    params.get("transaction_id") === "123456789";
+  if (isAdMobUrlVerification) {
+    console.log("ssv_url_verification_probe", { granted: false });
+    return json({ ok: true, verification: "url", granted: false }, 200);
+  }
+
   const cut = query.indexOf("&signature=");
   if (cut < 0) return json({ error: "Firma ausente." }, 400);
   const signed = query.slice(0, cut); // AdMob firma todo lo que va antes de &signature=
-  const params = new URLSearchParams(query);
   const signature = params.get("signature");
   const keyId = params.get("key_id");
   if (!signature || !keyId) return json({ error: "Firma ausente." }, 400);
