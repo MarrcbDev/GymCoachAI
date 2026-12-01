@@ -1,5 +1,8 @@
 package com.marrdev.gymcoachai
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -215,10 +218,56 @@ private val quickPrompts = listOf(
     "¿Cómo mejoro mi técnica de sentadilla?",
 )
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/** Botón / aviso para ganar mensajes viendo un anuncio recompensado. */
+@Composable
+private fun RewardAdBar(vm: GymViewModel) {
+    val activity = LocalContext.current.findActivity()
+    val noAdsLeft = vm.adsLeftToday == 0
+    val label = when {
+        vm.adBusy -> "Confirmando recompensa…"
+        noAdsLeft -> "Ya viste el máximo de anuncios de hoy"
+        !vm.adReady -> "Cargando anuncio…"
+        else -> "Ver anuncio · +${vm.rewardChats} mensajes"
+    }
+    val enabled = activity != null && vm.adReady && !vm.adBusy && !noAdsLeft
+    if (vm.quotaExhausted) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Se acabaron tus mensajes gratis de hoy", fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer)
+                Text("Mira un anuncio corto y gana ${vm.rewardChats} mensajes más. También puedes volver mañana o usar tu propia API Key en Ajustes.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                Button(onClick = { activity?.let { vm.watchAdForMessages(it) } }, enabled = enabled) {
+                    Icon(Icons.Rounded.PlayCircle, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(label)
+                }
+            }
+        }
+    } else {
+        TextButton(onClick = { activity?.let { vm.watchAdForMessages(it) } }, enabled = enabled) {
+            Icon(Icons.Rounded.PlayCircle, null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
 @Composable
 fun ChatScreen(vm: GymViewModel) {
     var input by remember { mutableStateOf("") }
     val context = LocalContext.current
+    LaunchedEffect(vm.useBackend) { vm.onChatOpened() }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) runCatching {
             context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(vm.exportChatJson()) }
@@ -257,6 +306,7 @@ fun ChatScreen(vm: GymViewModel) {
                 Icon(Icons.Rounded.DeleteSweep, "Borrar conversación")
             }
         }
+        if (vm.useBackend) RewardAdBar(vm)
         if (!vm.canChat) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),

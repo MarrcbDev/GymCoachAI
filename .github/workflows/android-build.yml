@@ -52,6 +52,9 @@ jobs:
       - name: Build Android and Wear OS debug APKs
         env:
           BACKEND_URL: ${{ vars.BACKEND_URL }}
+          # Vacías = anuncios de PRUEBA de Google. Para anuncios reales créalas en Settings → Variables.
+          ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID }}
+          ADMOB_REWARDED_ID: ${{ vars.ADMOB_REWARDED_ID }}
         run: gradle :app:assembleDebug :wear:assembleDebug --stacktrace
 
       - name: Upload Android APK

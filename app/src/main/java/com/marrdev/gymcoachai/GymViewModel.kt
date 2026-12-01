@@ -90,6 +90,89 @@ class GymViewModel(
     val useBackend: Boolean get() = account != null && aiSource == "account" && backendConfigured
     val canChat: Boolean get() = useBackend || hasApiKey
 
+    // ───────── anuncios recompensados (+mensajes del coach) ─────────
+    private val rewardedAds by lazy { RewardedAdManager(appContext) }
+    /** El anuncio está cargado y puede mostrarse. */
+    val adReady: Boolean get() = rewardedAds.ready
+    /** Se acabaron los mensajes (los del día y los extra). */
+    var quotaExhausted by mutableStateOf(false); private set
+    /** Mensajes extra ganados con anuncios que todavía no se han gastado. */
+    var bonusMessages by mutableStateOf(0); private set
+    /** Anuncios que aún puede ver hoy (null = aún no se sabe). */
+    var adsLeftToday by mutableStateOf<Int?>(null); private set
+    /** Mensajes que da cada anuncio (lo define el servidor). */
+    var rewardChats by mutableStateOf(5); private set
+    /** Mostrando el anuncio o esperando a que AdMob confirme la recompensa al servidor. */
+    var adBusy by mutableStateOf(false); private set
+
+    private fun applyQuota(remaining: Int?, limit: Int?, bonus: Int?, adsLeft: Int? = null, reward: Int? = null) {
+        bonusMessages = bonus ?: 0
+        adsLeft?.let { adsLeftToday = it }
+        reward?.takeIf { it > 0 }?.let { rewardChats = it }
+        quotaText = remaining?.let {
+            val extra = if (bonusMessages > 0) " · +$bonusMessages extra" else ""
+            "Te quedan $it de ${limit ?: "?"} mensajes hoy$extra"
+        }
+        quotaExhausted = remaining != null && remaining <= 0 && bonusMessages <= 0
+    }
+
+    /** Al abrir el chat: prepara el anuncio y lee la cuota real del servidor. */
+    fun onChatOpened() {
+        if (!useBackend) return
+        rewardedAds.init()
+        rewardedAds.load()
+        refreshQuota()
+    }
+
+    fun refreshQuota() {
+        if (!useBackend) return
+        viewModelScope.launch {
+            val token = auth.idToken() ?: return@launch
+            runCatching { BackendClient(BuildConfig.BACKEND_URL).quota(token) }
+                .onSuccess { applyQuota(it.remaining, it.limit, it.bonus, it.adsLeft, it.reward) }
+        }
+    }
+
+    /** Muestra el anuncio; los mensajes se suman cuando AdMob confirma la visualización al servidor. */
+    fun watchAdForMessages(activity: Activity) {
+        val uid = account?.uid ?: return
+        if (adBusy || !useBackend) return
+        if (adsLeftToday == 0) { message = "Ya viste el máximo de anuncios de hoy. Mañana podrás ver más."; return }
+        if (!rewardedAds.ready) {
+            rewardedAds.load()
+            message = "El anuncio aún se está cargando. Inténtalo en unos segundos."
+            return
+        }
+        adBusy = true
+        var earned = false
+        rewardedAds.show(
+            activity, uid,
+            onRewarded = { earned = true; viewModelScope.launch { claimReward() } },
+            onClosed = { if (!earned) adBusy = false },
+        )
+    }
+
+    /** La recompensa la acredita el servidor (AdMob → /ssv); aquí solo se consulta hasta que aparezca. */
+    private suspend fun claimReward() {
+        val before = bonusMessages
+        val client = BackendClient(BuildConfig.BACKEND_URL)
+        repeat(10) { attempt ->
+            delay(if (attempt == 0) 2_000L else 3_000L)
+            val status = runCatching { auth.idToken()?.let { client.quota(it) } }.getOrNull()
+            if (status != null) {
+                applyQuota(status.remaining, status.limit, status.bonus, status.adsLeft, status.reward)
+                if (status.bonus > before) {
+                    chatError = null
+                    message = "¡Listo! Ganaste ${status.bonus - before} mensajes más."
+                    adBusy = false
+                    return
+                }
+            }
+        }
+        message = "Google aún está confirmando tu recompensa. Se reflejará en unos instantes."
+        adBusy = false
+    }
+
     // ───────── salud ─────────
     // Este ajuste controla si el coach IA recibe el contexto de salud; no es consentimiento de nube.
     var shareHealth by mutableStateOf(uiPrefs.getBoolean("share_health", true)); private set
@@ -465,7 +548,7 @@ class GymViewModel(
                 val parsed = if (useBackend) {
                     val token = auth.idToken() ?: error("Vuelve a iniciar sesión.")
                     val reply = BackendClient(BuildConfig.BACKEND_URL).chat(token, model, prompt, history)
-                    quotaText = reply.remaining?.let { "Te quedan $it de ${reply.limit ?: "?"} mensajes hoy" }
+                    applyQuota(reply.remaining, reply.limit, reply.bonus)
                     AiAssistant.parse(reply.content)
                 } else {
                     val key = vault.read(localProvider.id)
@@ -479,6 +562,7 @@ class GymViewModel(
                 val id = dao.addMessage(ChatMessageEntity(role = "assistant", content = content, suggestions = json))
                 messages = messages + ChatLine(id, "assistant", content, suggestions)
             } catch (e: Exception) {
+                if (e is ApiException && e.code == 429) { quotaExhausted = true; bonusMessages = 0 }
                 chatError = "No pude responder: ${e.message ?: "error desconocido"}"
             }
             busy = false
@@ -646,6 +730,7 @@ class GymViewModel(
         auth.signOut()
         account = null
         quotaText = null
+        quotaExhausted = false; bonusMessages = 0; adsLeftToday = null
         modelsMessage = null
         loadModelForSource()
     }
@@ -654,6 +739,7 @@ class GymViewModel(
         aiSource = source
         uiPrefs.edit().putString("ai_source", source).apply()
         quotaText = null
+        quotaExhausted = false; bonusMessages = 0; adsLeftToday = null
         modelsMessage = null
         loadModelForSource()
     }

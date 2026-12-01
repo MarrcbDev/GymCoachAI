@@ -10,7 +10,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-data class BackendReply(val content: String, val remaining: Int?, val limit: Int?)
+data class BackendReply(val content: String, val remaining: Int?, val limit: Int?, val bonus: Int? = null)
+
+/** Estado de la cuota: mensajes del día que quedan, extra ganados con anuncios y anuncios disponibles hoy. */
+data class QuotaStatus(val remaining: Int, val limit: Int, val bonus: Int, val adsLeft: Int, val reward: Int)
 
 /**
  * Cliente del backend (Cloudflare Worker, ver BACKEND.md). El backend valida el token de Firebase,
@@ -39,9 +42,25 @@ class BackendClient(private val baseUrl: String) {
                     content = obj.optString("content", ""),
                     remaining = if (obj.has("remaining")) obj.optInt("remaining") else null,
                     limit = if (obj.has("limit")) obj.optInt("limit") else null,
+                    bonus = if (obj.has("bonus")) obj.optInt("bonus") else null,
                 )
             }
         }
+
+    /** Cuota actual del usuario (también refleja las recompensas que AdMob ya confirmó al servidor). */
+    suspend fun quota(idToken: String): QuotaStatus = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url("$baseUrl/quota")
+            .header("Authorization", "Bearer $idToken").get().build()
+        client.newCall(request).execute().use { response ->
+            val payload = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw ApiException(response.code, serverError(payload, response.code))
+            val obj = JSONObject(payload)
+            QuotaStatus(
+                remaining = obj.optInt("remaining"), limit = obj.optInt("limit"), bonus = obj.optInt("bonus"),
+                adsLeft = obj.optInt("adsLeft"), reward = obj.optInt("reward", 5),
+            )
+        }
+    }
 
     /** Modelos que el backend permite usar. */
     suspend fun models(idToken: String): List<String> = withContext(Dispatchers.IO) {

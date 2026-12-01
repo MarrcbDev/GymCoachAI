@@ -5,6 +5,8 @@
  *
  *   POST /chat    { model, system, messages:[{role,content}] }  ->  { content, remaining, limit, model }
  *   GET  /models                                               ->  { models:[...] }
+ *   GET  /quota                                                ->  { remaining, limit, bonus, adsLeft, reward }
+ *   GET  /ssv    (lo llama AdMob, firmado; sin token de Firebase) ->  suma mensajes extra tras un anuncio recompensado
  *
  * Mismo contrato que usa la app (BackendClient.kt): solo cambia el BACKEND_URL.
  */
@@ -28,23 +30,48 @@ const SERVER_RULES = [
 ].join(" ");
 
 // ───────── contador diario por usuario (un Durable Object por uid → operaciones atómicas) ─────────
+// Estado: { day, count (mensajes del día), ads (anuncios del día), bonus (mensajes extra ganados con anuncios), tx (ids ya acreditados) }
 export class Quota extends DurableObject {
-  /** Suma 1 al contador del día. Devuelve el uso nuevo, o -1 si ya llegó al límite. */
-  async consume(day, limit) {
-    const cur = (await this.ctx.storage.get("q")) || { day, count: 0 };
-    if (cur.day !== day) { cur.day = day; cur.count = 0; }
-    if (cur.count >= limit) return -1;
-    cur.count += 1;
-    await this.ctx.storage.put("q", cur);
-    return cur.count;
+  async #load(day) {
+    const q = { day, count: 0, ads: 0, bonus: 0, tx: [], ...((await this.ctx.storage.get("q")) || {}) };
+    if (q.day !== day) { q.day = day; q.count = 0; q.ads = 0; } // el bonus y los tx NO se reinician con el día
+    return q;
   }
 
-  async refund(day) {
-    const cur = await this.ctx.storage.get("q");
-    if (cur && cur.day === day && cur.count > 0) {
-      cur.count -= 1;
-      await this.ctx.storage.put("q", cur);
-    }
+  /** Gasta 1 mensaje: primero los del día, luego los extra. { ok:false } si ya no queda ninguno. */
+  async consume(day, limit) {
+    const q = await this.#load(day);
+    let source;
+    if (q.count < limit) { q.count += 1; source = "daily"; }
+    else if (q.bonus > 0) { q.bonus -= 1; source = "bonus"; }
+    else return { ok: false, remaining: 0, bonus: 0 };
+    await this.ctx.storage.put("q", q);
+    return { ok: true, source, remaining: Math.max(limit - q.count, 0), bonus: q.bonus };
+  }
+
+  /** Devuelve el mensaje gastado si la IA falló. */
+  async refund(day, source) {
+    const q = await this.#load(day);
+    if (source === "bonus") q.bonus += 1;
+    else if (q.count > 0) q.count -= 1;
+    await this.ctx.storage.put("q", q);
+  }
+
+  async status(day, limit, maxAds) {
+    const q = await this.#load(day);
+    return { remaining: Math.max(limit - q.count, 0), limit, bonus: q.bonus, adsLeft: Math.max(maxAds - q.ads, 0) };
+  }
+
+  /** Acredita un anuncio recompensado. Idempotente por transaction_id y con tope diario de anuncios. */
+  async grant(day, txId, amount, maxAds) {
+    const q = await this.#load(day);
+    if (q.tx.includes(txId)) return { granted: false, reason: "duplicate", bonus: q.bonus };
+    if (q.ads >= maxAds) return { granted: false, reason: "daily_ad_cap", bonus: q.bonus };
+    q.tx = [...q.tx, txId].slice(-100);
+    q.ads += 1;
+    q.bonus += amount;
+    await this.ctx.storage.put("q", q);
+    return { granted: true, bonus: q.bonus };
   }
 }
 
@@ -114,9 +141,97 @@ async function authenticate(request, env) {
   }
 }
 
+// ───────── verificación de anuncios recompensados (AdMob SSV) ─────────
+const ADMOB_KEYS_URL = "https://www.gstatic.com/admob/reward/verifier-keys.json";
+const admobKeys = new Map(); // keyId -> CryptoKey
+let admobKeysExp = 0;
+
+async function admobKey(keyId) {
+  if (!admobKeys.has(keyId) || Date.now() > admobKeysExp) {
+    const res = await fetch(ADMOB_KEYS_URL, { cf: { cacheTtl: 3600, cacheEverything: true } });
+    if (!res.ok) throw new Error("No se pudieron obtener las claves de AdMob.");
+    const { keys } = await res.json();
+    admobKeys.clear();
+    for (const k of keys || []) {
+      try {
+        admobKeys.set(String(k.keyId), await crypto.subtle.importKey(
+          "spki", b64urlToBytes(k.base64), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"],
+        ));
+      } catch (_) { /* clave ilegible: se ignora */ }
+    }
+    admobKeysExp = Date.now() + 3600_000;
+  }
+  return admobKeys.get(String(keyId)) || null;
+}
+
+/** AdMob firma en ASN.1/DER; WebCrypto espera r‖s de 64 bytes. */
+function derToRaw(der, size = 32) {
+  let i = 2;
+  if (der[1] & 0x80) i = 2 + (der[1] & 0x7f);
+  const readInt = () => {
+    if (der[i] !== 0x02) throw new Error("Firma DER inválida");
+    const len = der[i + 1]; i += 2;
+    let int = der.slice(i, i + len); i += len;
+    while (int.length > size && int[0] === 0) int = int.slice(1);
+    const out = new Uint8Array(size);
+    out.set(int, size - int.length);
+    return out;
+  };
+  const r = readInt();
+  const s = readInt();
+  const raw = new Uint8Array(size * 2);
+  raw.set(r, 0); raw.set(s, size);
+  return raw;
+}
+
+/** GET /ssv?ad_network=…&ad_unit=…&reward_amount=…&timestamp=…&transaction_id=…&user_id=…&signature=…&key_id=… */
+async function handleSsv(url, env) {
+  const query = url.search.replace(/^\?/, "");
+  const cut = query.indexOf("&signature=");
+  if (cut < 0) return json({ error: "Firma ausente." }, 400);
+  const signed = query.slice(0, cut); // AdMob firma todo lo que va antes de &signature=
+  const params = new URLSearchParams(query);
+  const signature = params.get("signature");
+  const keyId = params.get("key_id");
+  if (!signature || !keyId) return json({ error: "Firma ausente." }, 400);
+
+  let valid = false;
+  try {
+    const key = await admobKey(keyId);
+    if (!key) return json({ error: "Clave desconocida." }, 403);
+    valid = await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" }, key, derToRaw(b64urlToBytes(signature)), new TextEncoder().encode(signed),
+    );
+  } catch (e) {
+    console.error("ssv verify failed", e);
+    return json({ error: "No se pudo verificar la firma." }, 400);
+  }
+  if (!valid) return json({ error: "Firma inválida." }, 403);
+
+  // Que sea el anuncio de GymCoachAI (si configuraste ADMOB_AD_UNIT_ID).
+  const unit = (env.ADMOB_AD_UNIT_ID || "").trim();
+  if (unit) {
+    const got = params.get("ad_unit") || "";
+    if (got !== unit && got !== unit.split("/").pop()) return json({ error: "Unidad publicitaria distinta." }, 403);
+  }
+
+  const uid = params.get("user_id");
+  const txId = params.get("transaction_id");
+  if (!uid || !txId) return json({ error: "Faltan datos." }, 400);
+
+  const day = today(env.QUOTA_TIMEZONE || "America/Bogota");
+  const quota = env.QUOTA.get(env.QUOTA.idFromName(uid));
+  const result = await quota.grant(day, txId, rewardChats(env), maxAds(env));
+  console.log("ssv", uid, result.granted ? "granted" : result.reason);
+  return json({ ok: true, granted: result.granted }); // 200 también en duplicados, para que AdMob no reintente
+}
+
 // ───────── utilidades ─────────
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8" } });
+
+const rewardChats = (env) => Math.max(parseInt(env.REWARD_CHATS || "5", 10) || 5, 1);
+const maxAds = (env) => Math.max(parseInt(env.MAX_REWARDED_ADS_PER_DAY || "10", 10) || 10, 1);
 
 function today(tz) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date()); // YYYY-MM-DD
@@ -146,6 +261,9 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "");
 
+    // Lo llama AdMob, no la app: no lleva token de Firebase; se autentica con la firma criptográfica.
+    if (request.method === "GET" && path === "/ssv") return handleSsv(url, env);
+
     if (!env.OPENAI_API_KEY) return json({ error: "El servicio no está configurado." }, 500);
 
     const auth = await authenticate(request, env);
@@ -155,6 +273,11 @@ export default {
     const dailyLimit = parseInt(env.DAILY_LIMIT || "20", 10);
 
     if (request.method === "GET" && path === "/models") return json({ models: allowed });
+    if (request.method === "GET" && path === "/quota") {
+      const day = today(env.QUOTA_TIMEZONE || "America/Bogota");
+      const st = await env.QUOTA.get(env.QUOTA.idFromName(auth.uid)).status(day, dailyLimit, maxAds(env));
+      return json({ ...st, reward: rewardChats(env) });
+    }
     if (request.method !== "POST" || path !== "/chat") return json({ error: "Ruta no encontrada." }, 404);
 
     // ----- validación de la entrada -----
@@ -183,12 +306,15 @@ export default {
     const context = typeof system === "string" ? system.slice(0, MAX_SYSTEM_CHARS) : "";
     const chosenModel = allowed.includes(model) ? model : allowed[0];
 
-    // ----- límite diario -----
+    // ----- límite diario (+ mensajes extra ganados con anuncios) -----
     const day = today(env.QUOTA_TIMEZONE || "America/Bogota");
     const quota = env.QUOTA.get(env.QUOTA.idFromName(auth.uid));
     const used = await quota.consume(day, dailyLimit);
-    if (used < 0) {
-      return json({ error: `Llegaste al límite de ${dailyLimit} mensajes de hoy. Vuelve mañana o usa tu propia API Key en Ajustes.` }, 429);
+    if (!used.ok) {
+      return json({
+        error: `Llegaste al límite de ${dailyLimit} mensajes de hoy. Mira un anuncio para ganar ${rewardChats(env)} mensajes más, vuelve mañana o usa tu propia API Key en Ajustes.`,
+        remaining: 0, limit: dailyLimit, bonus: 0,
+      }, 429);
     }
 
     // ----- llamada a OpenAI -----
@@ -200,14 +326,14 @@ export default {
       }
       if (!result.ok) {
         console.error("OpenAI error", result.status, JSON.stringify(result.data).slice(0, 500));
-        await quota.refund(day);
+        await quota.refund(day, used.source);
         return json({ error: "El servicio de IA no está disponible ahora. Inténtalo en un momento." }, 502);
       }
       const content = result.data.choices?.[0]?.message?.content || "";
-      return json({ content, remaining: Math.max(dailyLimit - used, 0), limit: dailyLimit, model: chosenModel });
+      return json({ content, remaining: used.remaining, limit: dailyLimit, bonus: used.bonus, model: chosenModel });
     } catch (e) {
       console.error("chat failed", e);
-      await quota.refund(day);
+      await quota.refund(day, used.source);
       return json({ error: "Error interno. Inténtalo de nuevo." }, 500);
     }
   },

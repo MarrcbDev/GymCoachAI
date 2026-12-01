@@ -9,6 +9,10 @@
         android:theme="@style/Theme.GymCoachAI"
         android:label="GymCoachAI"
         android:allowBackup="false">
+        <!-- ID de la app en AdMob (ca-app-pub-XXXX~YYYY); se inyecta desde app/build.gradle.kts -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="${admobAppId}"/>
         <activity
             android:name=".MainActivity"
             android:exported="true"
