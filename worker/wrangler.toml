@@ -14,7 +14,7 @@ DAILY_LIMIT = "20"
 REWARD_CHATS = "5"
 MAX_REWARDED_ADS_PER_DAY = "10"
 # ID de tu unidad de anuncio recompensado (ca-app-pub-XXXX/YYYY). Vacío = no se comprueba la unidad.
-ADMOB_AD_UNIT_ID = ""
+ADMOB_AD_UNIT_ID = "ca-app-pub-4176197861594843/4689081164"
 # Zona horaria para el reinicio diario del límite.
 QUOTA_TIMEZONE = "America/Bogota"
 # Tope de tokens de salida por respuesta (súbelo si usas modelos de razonamiento).
