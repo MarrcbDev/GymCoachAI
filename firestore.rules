@@ -25,8 +25,8 @@ service cloud.firestore {
         // Foto de perfil liviana (WebP 320 px en base64, ~15-35 KB). Se rechaza algo anormalmente grande.
         && (!('photo' in request.resource.data)
             || (request.resource.data.photo is string && request.resource.data.photo.size() < 150000));
-      // La eliminación de cuentas y sus datos se gestionará desde un flujo controlado.
-      allow delete: if false;
+      // El propio usuario puede borrar su documento raíz desde el flujo de eliminación de cuenta.
+      allow delete: if isOwner(uid);
 
       // Datos generales sincronizables. Los chats NO se guardan en Firestore.
       match /routines/{documentId} {
@@ -43,7 +43,9 @@ service cloud.firestore {
 
       // Información de salud: solo accesible si el propio usuario activó el consentimiento.
       match /health_conditions/{documentId} {
-        allow read, create, update, delete: if isOwner(uid) && healthSyncEnabled(uid);
+        allow read, create, update: if isOwner(uid) && healthSyncEnabled(uid);
+        // Permite retirar datos médicos al revocar consentimiento o eliminar la cuenta.
+        allow delete: if isOwner(uid);
       }
 
       // Cualquier subcolección no declarada queda bloqueada.

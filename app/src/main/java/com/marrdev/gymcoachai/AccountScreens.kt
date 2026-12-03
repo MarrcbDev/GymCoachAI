@@ -118,6 +118,7 @@ fun WelcomeScreen(vm: GymViewModel, onLocal: () -> Unit) {
     }
 
     if (showEmail && vm.account == null) EmailAuthDialog(vm) { showEmail = false }
+
 }
 
 @Composable
@@ -177,6 +178,8 @@ fun EmailAuthDialog(vm: GymViewModel, onClose: () -> Unit) {
 internal fun AccountSection(vm: GymViewModel) {
     val context = LocalContext.current
     var showEmail by remember { mutableStateOf(false) }
+    var showDelete by remember { mutableStateOf(false) }
+    var deletePassword by remember { mutableStateOf("") }
     val acc = vm.account
 
     SectionTitle("Cuenta")
@@ -236,11 +239,52 @@ internal fun AccountSection(vm: GymViewModel) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
                         )
                     }
-                    OutlinedButton(onClick = { vm.signOut() }) { Text("Cerrar sesión") }
+                    OutlinedButton(onClick = { vm.signOut() }, enabled = !vm.authBusy) {
+                        Text(if (vm.authBusy) "Limpiando datos…" else "Cerrar sesión")
+                    }
+                    TextButton(
+                        onClick = { deletePassword = ""; showDelete = true },
+                        enabled = !vm.authBusy,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) { Text("Eliminar cuenta y todos mis datos") }
                 }
             }
             vm.authMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
         }
     }
     if (showEmail && vm.account == null) EmailAuthDialog(vm) { showEmail = false }
+    if (showDelete && acc != null) {
+        AlertDialog(
+            onDismissRequest = { if (!vm.authBusy) showDelete = false },
+            title = { Text("Eliminar cuenta definitivamente") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Se eliminarán tu cuenta, perfil, rutinas, recordatorios, entrenamientos y datos médicos guardados en la nube y en este teléfono. Esta acción no se puede deshacer.")
+                    if (acc.provider == "email") {
+                        OutlinedTextField(
+                            value = deletePassword,
+                            onValueChange = { deletePassword = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Confirma tu contraseña") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                        )
+                    } else {
+                        Text("Para confirmar, tendrás que verificar nuevamente tu cuenta de Google.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        vm.deleteAccount(context.findActivity(), deletePassword)
+                        showDelete = false
+                    },
+                    enabled = !vm.authBusy && (acc.provider != "email" || deletePassword.isNotBlank()),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text(if (vm.authBusy) "Eliminando…" else "Eliminar definitivamente") }
+            },
+            dismissButton = { TextButton(onClick = { showDelete = false }, enabled = !vm.authBusy) { Text("Cancelar") } },
+        )
+    }
 }

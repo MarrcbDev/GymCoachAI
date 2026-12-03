@@ -725,14 +725,103 @@ class GymViewModel(
         }
     }
 
+    /** Cierra la sesión y elimina del teléfono los datos privados de la sesión anterior. */
     fun signOut() {
-        stopAutoSync()
-        auth.signOut()
-        account = null
-        quotaText = null
-        quotaExhausted = false; bonusMessages = 0; adsLeftToday = null
-        modelsMessage = null
-        loadModelForSource()
+        if (authBusy) return
+        viewModelScope.launch {
+            authBusy = true
+            stopAutoSync()
+            runCatching { clearLocalPersonalData() }
+                .onFailure { authMessage = "No se pudieron limpiar todos los datos locales: ${it.message}" }
+            // La interfaz vuelve a bienvenida incluso si algún archivo local no pudo borrarse.
+            user = null
+            messages = emptyList()
+            auth.signOut()
+            account = null
+            authBusy = false
+            quotaText = null
+            quotaExhausted = false; bonusMessages = 0; adsLeftToday = null
+            modelsMessage = null
+            loadModelForSource()
+        }
+    }
+
+    /** Elimina datos remotos, cuenta Firebase y datos del dispositivo. No borra si falla un paso remoto. */
+    fun deleteAccount(activity: Activity?, password: String = "") {
+        if (authBusy) return
+        val uid = account?.uid ?: run { authMessage = "No hay una cuenta activa."; return }
+        viewModelScope.launch {
+            authBusy = true
+            authMessage = null
+            stopAutoSync()
+            var cloudDeletionStarted = false
+            try {
+                val reauth = auth.reauthenticateForDeletion(activity, password)
+                reauth.getOrThrow()
+                cloudDeletionStarted = true
+                syncManager.deleteAccountData(uid)
+                auth.deleteCurrentUser().getOrThrow()
+                clearLocalPersonalData()
+                account = null
+                authMessage = null
+                quotaText = null
+                quotaExhausted = false; bonusMessages = 0; adsLeftToday = null
+                modelsMessage = null
+                loadModelForSource()
+            } catch (e: Exception) {
+                // Si Firestore/Auth falla, no se simula una eliminación exitosa.
+                authMessage = (e.message ?: "No se pudo eliminar la cuenta. Inténtalo de nuevo.") +
+                    if (cloudDeletionStarted) " La sincronización quedó pausada para evitar restaurar datos borrados; puedes volver a intentar la eliminación." else ""
+                // Si ya empezó el borrado remoto, no reanudar sync y recrear documentos eliminados.
+                if (!cloudDeletionStarted && account != null) startAutoSync(uid)
+            } finally {
+                authBusy = false
+            }
+        }
+    }
+
+    private suspend fun clearLocalPersonalData() {
+        val failures = mutableListOf<String>()
+        suspend fun attempt(action: suspend () -> Unit) {
+            runCatching { action() }.onFailure { failures += (it.message ?: "error local") }
+        }
+        var oldPhoto = ""
+        attempt { oldPhoto = dao.getUser()?.imagePath.orEmpty() }
+        attempt { dao.allReminders().forEach { ReminderScheduler.cancel(appContext, it.id) } }
+        attempt { dao.clearChat() }
+        attempt { dao.clearRoutines() }
+        attempt { dao.clearReminders() }
+        attempt { dao.clearSessions() }
+        attempt { dao.clearConditions() }
+        attempt { dao.clearAllMappings() }
+        attempt { dao.clearUser() }
+        runCatching { PhotoUtils.deleteOld(appContext, oldPhoto) }
+        runCatching {
+            appContext.filesDir.listFiles()?.filter { it.name.startsWith("profile_") }?.forEach { it.delete() }
+            CrashLogger.clear(appContext)
+        }
+        // Evita que el importador de versiones antiguas restaure el perfil después del cierre.
+        runCatching { appContext.getDatabasePath("fitness_app.db").delete() }
+        runCatching { vault.clear() }
+        runCatching { appContext.getSharedPreferences("wear_sync", Context.MODE_PRIVATE).edit().clear().apply() }
+        val prefsEditor = uiPrefs.edit()
+        uiPrefs.all.keys.filter {
+            it.startsWith("health_sync_consent_") || it.startsWith("health_sync_consent_set_") ||
+                it.startsWith("profile_updated_at_") || it == "sync_last_uid" ||
+                it == "health_asked" || it == "share_health" || it == "ai_source"
+        }.forEach { prefsEditor.remove(it) }
+        prefsEditor.apply()
+        user = null
+        messages = emptyList()
+        hasApiKey = false
+        healthAsked = false
+        shareHealth = true
+        healthSyncConsent = false
+        healthSyncConsentExplicit = false
+        aiSource = "own"
+        syncMessage = null
+        lastSyncAt = 0L
+        if (failures.isNotEmpty()) error("Algunos datos no pudieron borrarse: ${failures.joinToString()}")
     }
 
     fun updateAiSource(source: String) {
