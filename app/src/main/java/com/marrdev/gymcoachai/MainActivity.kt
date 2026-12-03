@@ -165,10 +165,11 @@ private fun MainShell(vm: GymViewModel) {
         HealthPromptDialog(vm) { showProfile = true; vm.openHealthDialog = true }
     }
 
+    val workoutFullscreen = vm.workout.phase != Phase.IDLE
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            if (!imeVisible) {
+            if (!imeVisible && !workoutFullscreen) {
                 NavigationBar {
                     tabs.forEach { item ->
                         val selected = tab == item.title
@@ -184,9 +185,11 @@ private fun MainShell(vm: GymViewModel) {
         },
     ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).padding(horizontal = 18.dp),
+            Modifier.fillMaxSize().then(
+                if (workoutFullscreen) Modifier else Modifier.padding(padding).consumeWindowInsets(padding).padding(horizontal = 18.dp),
+            ),
         ) {
-            Row(
+            if (!workoutFullscreen) Row(
                 Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -202,7 +205,7 @@ private fun MainShell(vm: GymViewModel) {
             }
 
             // Cinta del entrenamiento en curso cuando se está en otra pestaña.
-            if (vm.workout.active && tab != "Rutinas" && !showProfile) {
+            if (!workoutFullscreen && vm.workout.active && tab != "Rutinas" && !showProfile) {
                 Surface(
                     onClick = { tab = "Rutinas" },
                     shape = RoundedCornerShape(50),

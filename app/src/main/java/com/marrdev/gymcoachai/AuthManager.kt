@@ -15,7 +15,6 @@ import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.GoogleAuthProvider
 import kotlinx.coroutines.tasks.await
 
@@ -101,41 +100,6 @@ class AuthManager(private val context: Context) {
     /** Token de identidad que el backend valida. forceRefresh=true tras verificar el correo. */
     suspend fun idToken(forceRefresh: Boolean = false): String? =
         runCatching { auth?.currentUser?.getIdToken(forceRefresh)?.await()?.token }.getOrNull()
-
-    /** Revalida la identidad antes de una eliminación irreversible (Firebase exige sesión reciente). */
-    suspend fun reauthenticateForDeletion(activity: Activity?, password: String): Result<Unit> = guarded {
-        val firebaseAuth = auth ?: error("Firebase no está configurado.")
-        val user = firebaseAuth.currentUser ?: error("No hay una sesión activa.")
-        val provider = user.providerData.firstOrNull { it.providerId != "firebase" }?.providerId
-        when (provider) {
-            "password" -> {
-                val email = user.email ?: error("No se encontró el correo de esta cuenta.")
-                if (password.isBlank()) error("Introduce tu contraseña para confirmar.")
-                user.reauthenticate(EmailAuthProvider.getCredential(email, password)).await()
-            }
-            "google.com" -> {
-                val host = activity ?: error("No se pudo abrir la verificación de Google.")
-                if (webClientIdRes == 0) error("Google no está configurado en Firebase.")
-                val option = GetGoogleIdOption.Builder()
-                    .setFilterByAuthorizedAccounts(false)
-                    .setServerClientId(context.getString(webClientIdRes))
-                    .build()
-                val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
-                val credential = CredentialManager.create(host).getCredential(host, request).credential
-                if (credential !is CustomCredential || credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    error("No se pudo verificar la cuenta de Google.")
-                }
-                val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
-                user.reauthenticate(GoogleAuthProvider.getCredential(token, null)).await()
-            }
-            else -> error("Este método de inicio de sesión no admite la verificación automática. Cierra sesión e inicia sesión de nuevo.")
-        }
-    }
-
-    suspend fun deleteCurrentUser(): Result<Unit> = guarded {
-        val user = auth?.currentUser ?: error("No hay una sesión activa.")
-        user.delete().await()
-    }
 
     fun signOut() {
         auth?.signOut()

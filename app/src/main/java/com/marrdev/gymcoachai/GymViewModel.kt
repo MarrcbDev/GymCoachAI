@@ -2,8 +2,10 @@ package com.marrdev.gymcoachai
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.os.VibrationEffect
 import android.os.Vibrator
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -395,6 +397,7 @@ class GymViewModel(
         if (s.phase != Phase.IDLE) return false
         workoutStartMs = System.currentTimeMillis()
         workout = s.copy(phase = Phase.WORK, running = true, left = s.work, phaseTotal = s.work, round = 1, elapsed = 0)
+        startWorkoutKeepAlive()
         buzz()
         timerJob?.cancel()
         timerJob = viewModelScope.launch {
@@ -409,7 +412,27 @@ class GymViewModel(
 
     fun togglePause() {
         val s = workout
-        if (s.active) workout = s.copy(running = !s.running)
+        if (!s.active) return
+        val resume = !s.running
+        workout = s.copy(running = resume)
+        if (resume) startWorkoutKeepAlive() else stopWorkoutKeepAlive()
+    }
+
+    private fun startWorkoutKeepAlive() {
+        runCatching {
+            ContextCompat.startForegroundService(appContext, Intent(appContext, WorkoutForegroundService::class.java))
+        }
+    }
+
+    private fun stopWorkoutKeepAlive() {
+        runCatching { appContext.stopService(Intent(appContext, WorkoutForegroundService::class.java)) }
+    }
+
+    private fun announceTransition(phase: Phase, exercise: String, round: Int) {
+        val isRest = phase == Phase.REST
+        val title = if (isRest) "¡A descansar!" else "¡Siguiente ejercicio!"
+        val detail = if (isRest) "Descansa antes de la ronda ${round + 1}" else exercise.ifBlank { "Ronda $round" }
+        WorkoutNotifications.transition(appContext, title, detail)
     }
 
     private fun tick() {
@@ -424,16 +447,17 @@ class GymViewModel(
         when (s.phase) {
             Phase.WORK -> when {
                 s.round >= s.rounds -> { workout = st; finishWorkout() }
-                s.rest > 0 -> { buzz(); workout = st.copy(phase = Phase.REST, left = s.rest, phaseTotal = s.rest) }
-                else -> { buzz(); workout = st.copy(round = s.round + 1, left = s.work, phaseTotal = s.work) }
+                s.rest > 0 -> { buzz(); workout = st.copy(phase = Phase.REST, left = s.rest, phaseTotal = s.rest); announceTransition(Phase.REST, s.currentExercise, s.round) }
+                else -> { buzz(); workout = st.copy(round = s.round + 1, left = s.work, phaseTotal = s.work); announceTransition(Phase.WORK, workout.currentExercise, workout.round) }
             }
-            Phase.REST -> { buzz(); workout = st.copy(phase = Phase.WORK, round = s.round + 1, left = s.work, phaseTotal = s.work) }
+            Phase.REST -> { buzz(); workout = st.copy(phase = Phase.WORK, round = s.round + 1, left = s.work, phaseTotal = s.work); announceTransition(Phase.WORK, workout.currentExercise, workout.round) }
             else -> Unit
         }
     }
 
     fun finishWorkout() {
         timerJob?.cancel()
+        stopWorkoutKeepAlive()
         val s = workout
         if (!s.active) return
         buzz()
@@ -453,6 +477,7 @@ class GymViewModel(
 
     fun resetWorkout() {
         timerJob?.cancel()
+        stopWorkoutKeepAlive()
         val spec = modeSpec(workout.mode)
         workout = WorkoutState(mode = spec.name, rounds = spec.rounds, work = spec.work, rest = spec.rest)
     }
@@ -725,103 +750,14 @@ class GymViewModel(
         }
     }
 
-    /** Cierra la sesión y elimina del teléfono los datos privados de la sesión anterior. */
     fun signOut() {
-        if (authBusy) return
-        viewModelScope.launch {
-            authBusy = true
-            stopAutoSync()
-            runCatching { clearLocalPersonalData() }
-                .onFailure { authMessage = "No se pudieron limpiar todos los datos locales: ${it.message}" }
-            // La interfaz vuelve a bienvenida incluso si algún archivo local no pudo borrarse.
-            user = null
-            messages = emptyList()
-            auth.signOut()
-            account = null
-            authBusy = false
-            quotaText = null
-            quotaExhausted = false; bonusMessages = 0; adsLeftToday = null
-            modelsMessage = null
-            loadModelForSource()
-        }
-    }
-
-    /** Elimina datos remotos, cuenta Firebase y datos del dispositivo. No borra si falla un paso remoto. */
-    fun deleteAccount(activity: Activity?, password: String = "") {
-        if (authBusy) return
-        val uid = account?.uid ?: run { authMessage = "No hay una cuenta activa."; return }
-        viewModelScope.launch {
-            authBusy = true
-            authMessage = null
-            stopAutoSync()
-            var cloudDeletionStarted = false
-            try {
-                val reauth = auth.reauthenticateForDeletion(activity, password)
-                reauth.getOrThrow()
-                cloudDeletionStarted = true
-                syncManager.deleteAccountData(uid)
-                auth.deleteCurrentUser().getOrThrow()
-                clearLocalPersonalData()
-                account = null
-                authMessage = null
-                quotaText = null
-                quotaExhausted = false; bonusMessages = 0; adsLeftToday = null
-                modelsMessage = null
-                loadModelForSource()
-            } catch (e: Exception) {
-                // Si Firestore/Auth falla, no se simula una eliminación exitosa.
-                authMessage = (e.message ?: "No se pudo eliminar la cuenta. Inténtalo de nuevo.") +
-                    if (cloudDeletionStarted) " La sincronización quedó pausada para evitar restaurar datos borrados; puedes volver a intentar la eliminación." else ""
-                // Si ya empezó el borrado remoto, no reanudar sync y recrear documentos eliminados.
-                if (!cloudDeletionStarted && account != null) startAutoSync(uid)
-            } finally {
-                authBusy = false
-            }
-        }
-    }
-
-    private suspend fun clearLocalPersonalData() {
-        val failures = mutableListOf<String>()
-        suspend fun attempt(action: suspend () -> Unit) {
-            runCatching { action() }.onFailure { failures += (it.message ?: "error local") }
-        }
-        var oldPhoto = ""
-        attempt { oldPhoto = dao.getUser()?.imagePath.orEmpty() }
-        attempt { dao.allReminders().forEach { ReminderScheduler.cancel(appContext, it.id) } }
-        attempt { dao.clearChat() }
-        attempt { dao.clearRoutines() }
-        attempt { dao.clearReminders() }
-        attempt { dao.clearSessions() }
-        attempt { dao.clearConditions() }
-        attempt { dao.clearAllMappings() }
-        attempt { dao.clearUser() }
-        runCatching { PhotoUtils.deleteOld(appContext, oldPhoto) }
-        runCatching {
-            appContext.filesDir.listFiles()?.filter { it.name.startsWith("profile_") }?.forEach { it.delete() }
-            CrashLogger.clear(appContext)
-        }
-        // Evita que el importador de versiones antiguas restaure el perfil después del cierre.
-        runCatching { appContext.getDatabasePath("fitness_app.db").delete() }
-        runCatching { vault.clear() }
-        runCatching { appContext.getSharedPreferences("wear_sync", Context.MODE_PRIVATE).edit().clear().apply() }
-        val prefsEditor = uiPrefs.edit()
-        uiPrefs.all.keys.filter {
-            it.startsWith("health_sync_consent_") || it.startsWith("health_sync_consent_set_") ||
-                it.startsWith("profile_updated_at_") || it == "sync_last_uid" ||
-                it == "health_asked" || it == "share_health" || it == "ai_source"
-        }.forEach { prefsEditor.remove(it) }
-        prefsEditor.apply()
-        user = null
-        messages = emptyList()
-        hasApiKey = false
-        healthAsked = false
-        shareHealth = true
-        healthSyncConsent = false
-        healthSyncConsentExplicit = false
-        aiSource = "own"
-        syncMessage = null
-        lastSyncAt = 0L
-        if (failures.isNotEmpty()) error("Algunos datos no pudieron borrarse: ${failures.joinToString()}")
+        stopAutoSync()
+        auth.signOut()
+        account = null
+        quotaText = null
+        quotaExhausted = false; bonusMessages = 0; adsLeftToday = null
+        modelsMessage = null
+        loadModelForSource()
     }
 
     fun updateAiSource(source: String) {

@@ -104,11 +104,6 @@ interface GymDao {
     @Query("SELECT * FROM sync_mappings WHERE collectionName = :collection AND cloudId = :cloudId LIMIT 1") suspend fun mappingForCloud(collection: String, cloudId: String): SyncMappingEntity?
     @Query("DELETE FROM sync_mappings WHERE collectionName = :collection AND localId = :localId") suspend fun deleteMapping(collection: String, localId: Long)
     @Query("DELETE FROM sync_mappings") suspend fun clearAllMappings()
-    @Query("DELETE FROM user") suspend fun clearUser()
-    @Query("DELETE FROM routines") suspend fun clearRoutines()
-    @Query("DELETE FROM reminders") suspend fun clearReminders()
-    @Query("DELETE FROM sessions") suspend fun clearSessions()
-    @Query("DELETE FROM health_conditions") suspend fun clearConditions()
     @Query("DELETE FROM sync_mappings WHERE collectionName = :collection") suspend fun clearMappings(collection: String)
     @Query("DELETE FROM routines WHERE id = :id") suspend fun deleteRoutineById(id: Long)
     @Query("DELETE FROM reminders WHERE id = :id") suspend fun deleteReminderById(id: Int)

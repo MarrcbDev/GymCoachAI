@@ -384,8 +384,6 @@ fun SettingsScreen(vm: GymViewModel) {
 
     ScrollColumn {
         AccountSection(vm)
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        WearConnectionSection()
 
         if (vm.account != null) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
