@@ -55,5 +55,14 @@ class ApiKeyVault(context: Context) {
         (providerId == "openai" && prefs.contains("openai_key"))
     fun delete(providerId: String) { prefs.edit().remove(storageKey(providerId)).apply() }
 
+    /** Elimina todas las claves cifradas al cerrar sesión o borrar la cuenta. */
+    fun clear() {
+        prefs.edit().clear().apply()
+        runCatching {
+            val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (store.containsAlias(alias)) store.deleteEntry(alias)
+        }
+    }
+
     private fun storageKey(providerId: String) = "api_key_${providerId.lowercase()}"
 }

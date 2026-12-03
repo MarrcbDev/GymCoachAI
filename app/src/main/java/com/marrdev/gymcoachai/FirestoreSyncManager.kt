@@ -116,6 +116,25 @@ class FirestoreSyncManager(context: Context) {
         )
     }
 
+    /** Elimina de Firestore todo el contenido asociado a la cuenta antes de borrar Auth. */
+    suspend fun deleteAccountData(uid: String) = lock.withLock {
+        val root = firestore.collection("users").document(uid)
+        val rootSnapshot = root.get(Source.SERVER).await()
+        // La colección médica solo es legible mientras el consentimiento está activo.
+        // Al revocarlo, la sincronización ya elimina sus documentos antes de guardar el cambio.
+        val collections = mutableListOf("routines", "reminders", "sessions")
+        if (rootSnapshot.getBoolean("healthSyncConsent") == true) collections += "health_conditions"
+        collections.forEach { name ->
+            val docs = root.collection(name).get(Source.SERVER).await().documents
+            docs.chunked(450).forEach { chunk ->
+                val batch = firestore.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+        }
+        root.delete().await()
+    }
+
     /** Borra un documento de la nube. No espera confirmación: sin conexión la SDK lo deja en cola. */
     suspend fun deleteRemote(uid: String, dao: GymDao, collection: String, localId: Long) {
         val mapping = dao.mappingForLocal(collection, localId) ?: return
