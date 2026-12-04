@@ -60,6 +60,20 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.IntSize
 import androidx.core.content.ContextCompat
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
+import kotlin.math.roundToInt
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -162,110 +176,191 @@ private fun ClassicBottomBar(selectedTab: String, onTabSelected: (String) -> Uni
 }
 
 /**
- * Barra flotante inspirada en BitChord: cápsula translúcida, selección móvil
- * con rebote y una lente elevada mientras se mantiene pulsada una pestaña.
+ * Barra flotante estilo iOS 26: cápsula de vidrio con el fondo desenfocado, selector que se
+ * desliza con rebote y, al tocar o arrastrar, una lupa de vidrio que crece y amplía los iconos.
  */
 @Composable
 private fun LiquidGlassHoldBar(
     selectedTab: String,
     onTabSelected: (String) -> Unit,
+    backdrop: GlassBackdrop?,
     modifier: Modifier = Modifier,
 ) {
-    var holding by remember { mutableStateOf(false) }
-    var previewIndex by remember { mutableIntStateOf(tabs.indexOfFirst { it.title == selectedTab }.coerceAtLeast(0)) }
+    val density = LocalDensity.current
+    val count = tabs.size
     val selectedIndex = tabs.indexOfFirst { it.title == selectedTab }.coerceAtLeast(0)
-    val activeIndex = if (holding) previewIndex else selectedIndex
-    val animatedIndex by animateFloatAsState(
-        targetValue = activeIndex.toFloat(),
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-        label = "glassTabOffset",
-    )
-    val scheme = MaterialTheme.colorScheme
+    var pressing by remember { mutableStateOf(false) }
+    // Posiciones en "unidades de pestaña" (0..count) para no depender del ancho al animar.
+    var fingerUnits by remember { mutableFloatStateOf(selectedIndex + 0.5f) }
+    var barWidthPx by remember { mutableFloatStateOf(0f) }
+    val currentOnSelected by rememberUpdatedState(onTabSelected)
 
-    BoxWithConstraints(modifier = modifier.height(76.dp), contentAlignment = Alignment.Center) {
-        val itemWidth = maxWidth / tabs.size
-        val capsuleShape = CircleShape
+    val centerUnits by animateFloatAsState(
+        targetValue = if (pressing) fingerUnits.coerceIn(0.5f, count - 0.5f) else selectedIndex + 0.5f,
+        animationSpec = if (pressing) spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)
+        else spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow),
+        label = "glassCenter",
+    )
+    val lens by animateFloatAsState(
+        targetValue = if (pressing) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMedium),
+        label = "glassLens",
+    )
+    val lensAmount = lens.coerceIn(0f, 1.15f)
+    val activeIndex = if (pressing) centerUnits.toInt().coerceIn(0, count - 1) else selectedIndex
+
+    val barHeightPx = with(density) { GlassBarHeight.toPx() }
+    val padPx = with(density) { 5.dp.toPx() }
+    val itemPx = barWidthPx / count
+
+    Box(modifier.fillMaxWidth().height(GlassBarHeight)) {
+        // Cápsula de vidrio (desenfoca lo que pasa por debajo).
+        Box(Modifier.matchParentSize().liquidGlass(CircleShape, backdrop, elevation = 14.dp))
+
         Box(
             Modifier
-                .fillMaxWidth()
-                .height(62.dp)
-                .shadow(16.dp, capsuleShape)
-                .clip(capsuleShape)
-                // Transparencia azul: deja ver el contenido que continúa por debajo.
-                .background(scheme.surfaceContainerHigh.copy(alpha = 0.70f))
-                .border(1.dp, scheme.primary.copy(alpha = 0.42f), capsuleShape)
-                .pointerInput(maxWidth, tabs.size) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { offset ->
-                            holding = true
-                            previewIndex = (offset.x / size.width * tabs.size).toInt().coerceIn(tabs.indices)
-                        },
-                        onDrag = { change, _ ->
-                            val x = change.position.x.coerceIn(0f, size.width.toFloat())
-                            previewIndex = (x / size.width * tabs.size).toInt().coerceIn(tabs.indices)
-                            change.consume()
-                        },
-                        onDragEnd = { holding = false; onTabSelected(tabs[previewIndex].title) },
-                        onDragCancel = { holding = false },
-                    )
+                .matchParentSize()
+                .onSizeChanged { barWidthPx = it.width.toFloat() }
+                .pointerInput(count) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        fingerUnits = down.position.x / size.width * count
+                        pressing = true
+                        var released = false
+                        while (!released) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed) {
+                                released = true
+                            } else {
+                                fingerUnits = change.position.x / size.width * count
+                                change.consume()
+                            }
+                        }
+                        pressing = false
+                        currentOnSelected(tabs[fingerUnits.toInt().coerceIn(0, count - 1)].title)
+                    }
                 },
         ) {
-            // Mini píldora azul que se desliza bajo el elemento activo.
-            Box(
-                Modifier
-                    .offset(x = itemWidth * animatedIndex)
-                    .width(itemWidth)
-                    .fillMaxHeight()
-                    .padding(horizontal = 4.dp, vertical = 5.dp)
-                    .shadow(if (holding) 12.dp else 5.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(scheme.primary.copy(alpha = 0.52f), scheme.secondary.copy(alpha = 0.30f), scheme.primaryContainer.copy(alpha = 0.56f)),
-                        ),
-                    )
-                    .border(1.dp, scheme.primary.copy(alpha = if (holding) 0.78f else 0.48f), CircleShape),
+            val pillW = itemPx - 2 * padPx
+            val pillH = barHeightPx - 2 * padPx
+
+            if (itemPx > 0f) {
+                // Selector en reposo: píldora gris que se desliza entre pestañas.
+                Box(
+                    Modifier
+                        .offset { IntOffset((centerUnits * itemPx - pillW / 2).roundToInt(), padPx.roundToInt()) }
+                        .size(with(density) { pillW.toDp() }, with(density) { pillH.toDp() })
+                        .alpha((1f - lensAmount).coerceIn(0f, 1f))
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.15f))
+                        .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape),
+                )
+            }
+
+            GlassTabRow(
+                activeIndex = activeIndex,
+                interactive = true,
+                onSelect = { currentOnSelected(it) },
+                modifier = Modifier.fillMaxSize(),
             )
-            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                tabs.forEachIndexed { index, item ->
-                    val active = index == activeIndex
-                    Column(
-                        Modifier.weight(1f).fillMaxHeight().clickable { onTabSelected(item.title) },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Icon(
-                            if (active) item.selected else item.unselected,
-                            contentDescription = item.title,
-                            modifier = Modifier.size(22.dp),
-                            tint = if (active) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.88f),
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            item.title,
-                            maxLines = 1,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (active) scheme.onSurface else scheme.onSurfaceVariant,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                        )
-                    }
+
+            // Lupa de vidrio: crece al tocar, sobresale de la barra y amplía los iconos que cubre.
+            if (itemPx > 0f && lensAmount > 0.01f) {
+                val lensW = pillW + itemPx * 0.5f * lensAmount
+                val lensH = pillH + barHeightPx * 0.55f * lensAmount
+                val left = centerUnits * itemPx - lensW / 2
+                val top = (barHeightPx - lensH) / 2
+                val leftPx = left.roundToInt()
+                val topPx = top.roundToInt()
+                val lensWi = lensW.roundToInt()
+                val lensHi = lensH.roundToInt()
+                val barWi = barWidthPx.roundToInt()
+                val barHi = barHeightPx.roundToInt()
+                Box(
+                    Modifier
+                        .offset { IntOffset(leftPx, topPx) }
+                        .size(with(density) { lensW.toDp() }, with(density) { lensH.toDp() })
+                        .alpha(lensAmount.coerceIn(0f, 1f))
+                        .shadow(18.dp, CircleShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+                        .clip(CircleShape)
+                        .background(Color(0xFF15161B).copy(alpha = 0.58f)),
+                ) {
+                    // Copia de la barra ampliada alrededor del centro de la lupa (efecto de refracción).
+                    GlassTabRow(
+                        activeIndex = activeIndex,
+                        interactive = false,
+                        onSelect = {},
+                        modifier = Modifier
+                            .graphicsLayer { scaleX = 1.28f; scaleY = 1.28f }
+                            .layout { measurable, _ ->
+                                val placeable = measurable.measure(Constraints.fixed(barWi, barHi))
+                                layout(lensWi, lensHi) { placeable.place(-leftPx, -topPx) }
+                            },
+                    )
+                    // Brillo superior y borde iridiscente.
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.Transparent, Color.White.copy(alpha = 0.06f))))
+                            .border(
+                                1.5.dp,
+                                Brush.sweepGradient(
+                                    listOf(
+                                        Color(0xCC7FD8FF), Color(0x66FFFFFF), Color(0xCCFF9AD5),
+                                        Color(0x66FFFFFF), Color(0xCCFFD58A), Color(0x66FFFFFF), Color(0xCC7FD8FF),
+                                    ),
+                                ),
+                                CircleShape,
+                            ),
+                    )
                 }
             }
         }
+    }
+}
 
-        // La lente de hold es solo una cápsula elevada: no repite el icono del menú.
-        if (holding) {
-            val lensWidth = 76.dp
-            val lensX = (itemWidth * previewIndex + itemWidth / 2 - lensWidth / 2).coerceIn(0.dp, maxWidth - lensWidth)
-            Box(
+/** Fila de iconos + etiquetas de la barra. Se dibuja dos veces: normal y ampliada dentro de la lupa. */
+@Composable
+private fun GlassTabRow(
+    activeIndex: Int,
+    interactive: Boolean,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        tabs.forEachIndexed { index, item ->
+            val active = index == activeIndex
+            Column(
                 Modifier
-                    .offset(x = lensX, y = (-48).dp)
-                    .size(lensWidth, 12.dp)
-                    .shadow(12.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(scheme.primary.copy(alpha = 0.82f))
-                    .border(1.dp, scheme.secondary.copy(alpha = 0.78f), CircleShape),
-            )
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .then(
+                        if (interactive) Modifier.semantics(mergeDescendants = true) {
+                            role = Role.Tab
+                            selected = active
+                            onClick(label = item.title) { onSelect(item.title); true }
+                        } else Modifier.clearAndSetSemantics {},
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    if (active) item.selected else item.unselected,
+                    contentDescription = item.title,
+                    modifier = Modifier.size(24.dp),
+                    tint = if (active) scheme.onSurface else scheme.onSurfaceVariant.copy(alpha = 0.78f),
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    item.title,
+                    maxLines = 1,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (active) scheme.onSurface else scheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
         }
     }
 }
@@ -311,6 +406,14 @@ private fun MainShell(vm: GymViewModel) {
     }
 
     val workoutFullscreen = vm.workout.phase != Phase.IDLE
+
+    // Liquid Glass: capa de fondo para el desenfoque y espacio que reserva la barra flotante.
+    // La barra se oculta con animación mientras el teclado está abierto o se entrena a pantalla completa.
+    val glassBackdrop = rememberGlassBackdrop()
+    val glassBarVisible = liquidGlassEnabled && !imeVisible && !workoutFullscreen
+    val glassInset by animateDpAsState(if (glassBarVisible) GlassBarReserve else 0.dp, label = "glassInset")
+    val glassBarHide by animateFloatAsState(if (glassBarVisible) 0f else 1f, label = "glassBarHide")
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
@@ -323,6 +426,16 @@ private fun MainShell(vm: GymViewModel) {
         },
     ) { padding ->
         Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(if (liquidGlassEnabled) Modifier.recordBackdrop(glassBackdrop) else Modifier)
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+        CompositionLocalProvider(
+            LocalGlassBackdrop provides (if (liquidGlassEnabled) glassBackdrop else null),
+            LocalGlassInset provides glassInset,
+        ) {
         Column(
             Modifier.fillMaxSize().then(
                 if (workoutFullscreen) Modifier else Modifier.padding(padding).consumeWindowInsets(padding).padding(horizontal = 18.dp),
@@ -377,12 +490,22 @@ private fun MainShell(vm: GymViewModel) {
                 )
             }
         }
-        if (liquidGlassEnabled && !imeVisible && !workoutFullscreen) {
+        }
+        }
+        if (liquidGlassEnabled && glassBarHide < 0.999f) {
             LiquidGlassHoldBar(
                 selectedTab = tab,
                 onTabSelected = { tab = it; showProfile = false },
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .navigationBarsPadding().padding(horizontal = 18.dp, vertical = 4.dp),
+                backdrop = glassBackdrop,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 10.dp)
+                    .graphicsLayer {
+                        translationY = glassBarHide * 140.dp.toPx()
+                        alpha = 1f - glassBarHide
+                    },
             )
         }
         }

@@ -96,7 +96,7 @@ fun AgendaScreen(vm: GymViewModel) {
                 }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(top = 16.dp, bottom = 96.dp),
+                    contentPadding = PaddingValues(top = 16.dp, bottom = 96.dp + LocalGlassInset.current),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(list, key = { it.id }) { r ->
@@ -126,7 +126,7 @@ fun AgendaScreen(vm: GymViewModel) {
         }
         FloatingActionButton(
             onClick = { dialog = (tab == 1) },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp + LocalGlassInset.current),
         ) { Icon(Icons.Rounded.Add, "Nuevo") }
     }
 

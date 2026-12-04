@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,6 +26,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -51,7 +55,7 @@ import java.util.Locale
 @Composable
 internal fun ScrollColumn(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+        modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp + LocalGlassInset.current),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         content = content,
     )
@@ -114,7 +118,7 @@ fun Dashboard(vm: GymViewModel, navigate: (String) -> Unit) {
         .mapNotNull { r -> ReminderScheduler.nextTrigger(r)?.let { r to it } }
         .minByOrNull { it.second }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 24.dp + LocalGlassInset.current)) {
         item {
             Card(
                 shape = RoundedCornerShape(28.dp),
@@ -277,6 +281,13 @@ fun ChatScreen(vm: GymViewModel, liquidGlassEnabled: Boolean = false) {
     val count = vm.messages.size + if (vm.busy) 1 else 0
     LaunchedEffect(count) { if (count > 0) listState.animateScrollToItem(count - 1) }
 
+    val glass = liquidGlassEnabled
+    // Capa propia del chat: la lista se graba aquí y el input de vidrio la desenfoca desde abajo.
+    val chatBackdrop = rememberGlassBackdrop()
+    val barInset = LocalGlassInset.current
+    var inputHeightPx by remember { mutableIntStateOf(0) }
+    val inputHeight = with(LocalDensity.current) { inputHeightPx.toDp() }
+
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -316,91 +327,139 @@ fun ChatScreen(vm: GymViewModel, liquidGlassEnabled: Boolean = false) {
             }
             Spacer(Modifier.height(8.dp))
         }
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(vertical = 8.dp),
-        ) {
-            if (vm.messages.isEmpty()) {
-                item {
-                    Text(
-                        "Tu coach responde sobre entrenamiento, técnica, recuperación y hábitos. También puede crear rutinas, iniciar entrenamientos y planificar notas o alarmas.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                items(quickPrompts) { prompt ->
-                    SuggestionChip(onClick = { vm.send(prompt) }, label = { Text(prompt) }, enabled = !vm.busy)
-                }
-            }
-            items(vm.messages, key = { it.id }) { msg ->
-                val mine = msg.role == "user"
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
-                    Surface(
-                        color = if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = if (mine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                        shape = RoundedCornerShape(
-                            topStart = 20.dp, topEnd = 20.dp,
-                            bottomStart = if (mine) 20.dp else 6.dp, bottomEnd = if (mine) 6.dp else 20.dp,
-                        ),
-                    ) { Text(msg.content, Modifier.widthIn(max = 300.dp).padding(horizontal = 14.dp, vertical = 10.dp)) }
-                    msg.suggestions.forEachIndexed { index, s ->
-                        FilledTonalButton(
-                            onClick = { vm.applySuggestion(msg.id, index) },
-                            modifier = Modifier.padding(top = 6.dp),
-                        ) { Text(AiAssistant.label(s), maxLines = 1) }
+
+        // Con Liquid Glass la lista ocupa todo el alto y el input flota encima (los mensajes pasan por debajo
+        // del vidrio); sin él, el input va debajo de la lista como siempre.
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().then(if (glass) Modifier.recordBackdrop(chatBackdrop) else Modifier),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(
+                    top = 8.dp,
+                    bottom = if (glass) 8.dp + inputHeight + barInset else 8.dp,
+                ),
+            ) {
+                if (vm.messages.isEmpty()) {
+                    item {
+                        Text(
+                            "Tu coach responde sobre entrenamiento, técnica, recuperación y hábitos. También puede crear rutinas, iniciar entrenamientos y planificar notas o alarmas.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    items(quickPrompts) { prompt ->
+                        if (glass) {
+                            Box(
+                                Modifier
+                                    .liquidGlass(RoundedCornerShape(50), tint = Color.White.copy(alpha = 0.06f))
+                                    .clickable(enabled = !vm.busy) { vm.send(prompt) }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                            ) { Text(prompt, style = MaterialTheme.typography.labelLarge) }
+                        } else {
+                            SuggestionChip(onClick = { vm.send(prompt) }, label = { Text(prompt) }, enabled = !vm.busy)
+                        }
                     }
                 }
+                items(vm.messages, key = { it.id }) { msg ->
+                    val mine = msg.role == "user"
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+                        val bubbleShape = RoundedCornerShape(
+                            topStart = 20.dp, topEnd = 20.dp,
+                            bottomStart = if (mine) 20.dp else 6.dp, bottomEnd = if (mine) 6.dp else 20.dp,
+                        )
+                        if (glass) {
+                            Box(
+                                Modifier.liquidGlass(
+                                    bubbleShape,
+                                    tint = if (mine) MaterialTheme.colorScheme.primary.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.07f),
+                                ),
+                            ) {
+                                Text(
+                                    msg.content,
+                                    Modifier.widthIn(max = 300.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        } else {
+                            Surface(
+                                color = if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = if (mine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                shape = bubbleShape,
+                            ) { Text(msg.content, Modifier.widthIn(max = 300.dp).padding(horizontal = 14.dp, vertical = 10.dp)) }
+                        }
+                        msg.suggestions.forEachIndexed { index, s ->
+                            FilledTonalButton(
+                                onClick = { vm.applySuggestion(msg.id, index) },
+                                modifier = Modifier.padding(top = 6.dp),
+                            ) { Text(AiAssistant.label(s), maxLines = 1) }
+                        }
+                    }
+                }
+                if (vm.busy) item { Text("El coach está pensando…", color = MaterialTheme.colorScheme.primary) }
             }
-            if (vm.busy) item { Text("El coach está pensando…", color = MaterialTheme.colorScheme.primary) }
+
+            if (glass) {
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(bottom = barInset)
+                        .onSizeChanged { inputHeightPx = it.height },
+                ) {
+                    vm.chatError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 4.dp)) }
+                    ChatInputRow(vm, input, { input = it }, glass = true, backdrop = chatBackdrop)
+                }
+            }
         }
-        vm.chatError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 4.dp)) }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 7.dp, bottom = if (liquidGlassEnabled) 18.dp else 8.dp)
-                .then(if (liquidGlassEnabled) Modifier
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(androidx.compose.ui.graphics.Brush.linearGradient(
-                        listOf(
-                            androidx.compose.ui.graphics.Color(0xB9272933),
-                            androidx.compose.ui.graphics.Color(0xA91A1B23),
-                            androidx.compose.ui.graphics.Color(0xB92A2637),
-                        ),
-                    ))
-                    .border(1.dp, androidx.compose.ui.graphics.Brush.sweepGradient(
-                        listOf(
-                            androidx.compose.ui.graphics.Color(0x99FF83D8),
-                            androidx.compose.ui.graphics.Color(0x9975E4FF),
-                            androidx.compose.ui.graphics.Color(0x99D7A0FF),
-                            androidx.compose.ui.graphics.Color(0x99FFE5A1),
-                            androidx.compose.ui.graphics.Color(0x99FF83D8),
-                        ),
-                    ), RoundedCornerShape(30.dp))
-                    .padding(horizontal = 8.dp, vertical = 5.dp) else Modifier),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = input,
-                onValueChange = { value -> input = if (vm.useBackend) value.take(150) else value },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("Escribe tu consulta…") },
-                shape = RoundedCornerShape(26.dp), maxLines = 4,
-                supportingText = if (vm.useBackend) ({ Text("${input.length}/150 · versión gratuita") }) else null,
-                colors = if (liquidGlassEnabled) OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    focusedBorderColor = androidx.compose.ui.graphics.Color.White.copy(alpha = .42f),
-                    unfocusedBorderColor = androidx.compose.ui.graphics.Color.White.copy(alpha = .18f),
-                ) else OutlinedTextFieldDefaults.colors(),
-            )
-            Spacer(Modifier.width(8.dp))
-            FilledIconButton(
-                onClick = { vm.send(input); input = "" },
-                enabled = input.isNotBlank() && !vm.busy,
-                modifier = Modifier.size(52.dp),
-            ) { Icon(Icons.AutoMirrored.Rounded.Send, "Enviar") }
+
+        if (!glass) {
+            vm.chatError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 4.dp)) }
+            ChatInputRow(vm, input, { input = it }, glass = false, backdrop = null)
         }
+    }
+}
+
+/** Campo de texto + botón de enviar. En modo Liquid Glass va dentro de una cápsula de vidrio que desenfoca los mensajes. */
+@Composable
+private fun ChatInputRow(
+    vm: GymViewModel,
+    input: String,
+    onInputChange: (String) -> Unit,
+    glass: Boolean,
+    backdrop: GlassBackdrop?,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 7.dp, bottom = 8.dp)
+            .then(
+                if (glass) Modifier
+                    .liquidGlass(RoundedCornerShape(32.dp), backdrop, elevation = 10.dp)
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                else Modifier,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            value = input,
+            onValueChange = { value -> onInputChange(if (vm.useBackend) value.take(150) else value) },
+            modifier = Modifier.weight(1f),
+            placeholder = { Text("Escribe tu consulta…") },
+            shape = RoundedCornerShape(26.dp), maxLines = 4,
+            supportingText = if (vm.useBackend) ({ Text("${input.length}/150 · versión gratuita") }) else null,
+            colors = if (glass) OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                focusedBorderColor = Color.White.copy(alpha = 0.30f),
+                unfocusedBorderColor = Color.Transparent,
+            ) else OutlinedTextFieldDefaults.colors(),
+        )
+        Spacer(Modifier.width(8.dp))
+        FilledIconButton(
+            onClick = { vm.send(input); onInputChange("") },
+            enabled = input.isNotBlank() && !vm.busy,
+            modifier = Modifier.size(52.dp),
+        ) { Icon(Icons.AutoMirrored.Rounded.Send, "Enviar") }
     }
 }
 
@@ -451,7 +510,7 @@ fun SettingsScreen(
                     Column(Modifier.weight(1f)) {
                         Text("Navegación Liquid Glass", fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (liquidGlassEnabled) "Lupa iridiscente al mantener pulsada una pestaña."
+                            if (liquidGlassEnabled) "Barra y chat de vidrio líquido; lupa al tocar o arrastrar una pestaña."
                             else "Diseño clásico de navegación.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
