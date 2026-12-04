@@ -52,6 +52,13 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.unit.IntSize
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -155,8 +162,8 @@ private fun ClassicBottomBar(selectedTab: String, onTabSelected: (String) -> Uni
 }
 
 /**
- * Navegación Liquid Glass: la barra permanece integrada en la pantalla y la lente
- * aparece únicamente al mantener pulsado y deslizar sobre las pestañas.
+ * Barra flotante inspirada en BitChord: cápsula translúcida, selección móvil
+ * con rebote y una lente elevada mientras se mantiene pulsada una pestaña.
  */
 @Composable
 private fun LiquidGlassHoldBar(
@@ -165,115 +172,121 @@ private fun LiquidGlassHoldBar(
     modifier: Modifier = Modifier,
 ) {
     var holding by remember { mutableStateOf(false) }
-    var pointerX by remember { mutableStateOf(0f) }
+    var pointerX by remember { mutableFloatStateOf(0f) }
     var previewIndex by remember { mutableIntStateOf(tabs.indexOfFirst { it.title == selectedTab }.coerceAtLeast(0)) }
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val lensWidth = 94.dp
-    val lensHeight = 86.dp
+    val selectedIndex = tabs.indexOfFirst { it.title == selectedTab }.coerceAtLeast(0)
+    val activeIndex = if (holding) previewIndex else selectedIndex
+    val animatedIndex by animateFloatAsState(
+        targetValue = activeIndex.toFloat(),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        label = "glassTabOffset",
+    )
 
     BoxWithConstraints(
-        modifier = modifier
-            .height(76.dp)
-            .pointerInput(tabs.size) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { offset ->
-                        holding = true
-                        pointerX = offset.x
-                        previewIndex = ((offset.x / size.width) * tabs.size).toInt().coerceIn(tabs.indices)
-                    },
-                    onDrag = { change, _ ->
-                        pointerX = change.position.x.coerceIn(0f, size.width.toFloat())
-                        previewIndex = ((pointerX / size.width) * tabs.size).toInt().coerceIn(tabs.indices)
-                        change.consume()
-                    },
-                    onDragEnd = {
-                        holding = false
-                        onTabSelected(tabs[previewIndex].title)
-                    },
-                    onDragCancel = { holding = false },
-                )
-            },
-        contentAlignment = Alignment.TopStart,
+        modifier = modifier.height(82.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        // Solo esta cápsula tiene fondo: el resto del ancho es transparente.
-        Surface(
-            modifier = Modifier
-                .align(Alignment.Center)
+        val itemWidth = maxWidth / tabs.size
+        val capsuleShape = CircleShape
+        Box(
+            Modifier
                 .fillMaxWidth()
-                .height(68.dp)
-                .padding(horizontal = 2.dp)
-                .shadow(16.dp, CircleShape),
-            shape = CircleShape,
-            color = androidx.compose.ui.graphics.Color(0xB91A1A20),
-            contentColor = androidx.compose.ui.graphics.Color.White,
-            tonalElevation = 0.dp,
+                .height(66.dp)
+                .shadow(18.dp, capsuleShape)
+                .clip(capsuleShape)
+                .background(Color(0xA9161922))
+                .border(
+                    0.8.dp,
+                    Brush.sweepGradient(
+                        listOf(Color.White.copy(.42f), Color(0x9979DFFF), Color(0x99FF75D8), Color(0x99FFE7A3), Color.White.copy(.32f)),
+                    ),
+                    capsuleShape,
+                )
+                .pointerInput(maxWidth, tabs.size) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { offset ->
+                            holding = true
+                            pointerX = offset.x
+                            previewIndex = (offset.x / size.width * tabs.size).toInt().coerceIn(tabs.indices)
+                        },
+                        onDrag = { change, _ ->
+                            pointerX = change.position.x.coerceIn(0f, size.width.toFloat())
+                            previewIndex = (pointerX / size.width * tabs.size).toInt().coerceIn(tabs.indices)
+                            change.consume()
+                        },
+                        onDragEnd = { holding = false; onTabSelected(tabs[previewIndex].title) },
+                        onDragCancel = { holding = false },
+                    )
+                },
         ) {
-            Box(Modifier.fillMaxSize().border(0.8.dp, androidx.compose.ui.graphics.Brush.sweepGradient(
-                listOf(
-                    androidx.compose.ui.graphics.Color.White.copy(alpha = .42f),
-                    androidx.compose.ui.graphics.Color(0x8879DFFF),
-                    androidx.compose.ui.graphics.Color(0x88FF75D8),
-                    androidx.compose.ui.graphics.Color(0x88FFE7A3),
-                    androidx.compose.ui.graphics.Color.White.copy(alpha = .28f),
-                ),
-            ), CircleShape)) {
-                Row(Modifier.fillMaxSize().padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    tabs.forEach { item ->
-                        val selected = selectedTab == item.title
-                        Column(
-                            Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
-                                .clickable { onTabSelected(item.title) }
-                                .padding(vertical = 7.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(if (selected) item.selected else item.unselected, item.title,
-                                Modifier.size(22.dp), tint = androidx.compose.ui.graphics.Color.White.copy(alpha = if (selected) 1f else .68f))
-                            Spacer(Modifier.height(3.dp))
-                            Text(item.title, maxLines = 1, style = MaterialTheme.typography.labelSmall,
-                                color = androidx.compose.ui.graphics.Color.White.copy(alpha = if (selected) 1f else .68f),
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-                        }
+            // La pastilla seleccionada se desplaza dentro de la cápsula.
+            Box(
+                Modifier
+                    .offset(x = itemWidth * animatedIndex)
+                    .width(itemWidth)
+                    .fillMaxHeight()
+                    .padding(horizontal = 4.dp, vertical = 5.dp)
+                    .shadow(if (holding) 13.dp else 5.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xBFFFFFFF), Color(0x55A9DFFF), Color(0x55FFB8E8), Color(0x99FFFFFF)),
+                        ),
+                    )
+                    .border(0.8.dp, Color.White.copy(alpha = if (holding) .8f else .42f), CircleShape),
+            )
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                tabs.forEachIndexed { index, item ->
+                    val active = index == activeIndex
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().clickable { onTabSelected(item.title) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            if (active) item.selected else item.unselected,
+                            contentDescription = item.title,
+                            modifier = Modifier.size(22.dp),
+                            tint = Color.White.copy(alpha = if (active) 1f else .66f),
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            item.title,
+                            maxLines = 1,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = if (active) 1f else .68f),
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                        )
                     }
                 }
             }
         }
 
         if (holding) {
-            val xDp = with(density) { (pointerX - lensWidth.toPx() / 2f).toDp() }
-            val clampedX = xDp.coerceIn(0.dp, maxWidth - lensWidth)
-            val item = tabs[previewIndex]
+            val lensWidth = 82.dp
+            val lensX = (itemWidth * previewIndex + itemWidth / 2 - lensWidth / 2).coerceIn(0.dp, maxWidth - lensWidth)
             Box(
                 Modifier
-                    .offset { IntOffset(with(density) { clampedX.roundToPx() }, with(density) { (-40.dp).roundToPx() }) }
-                    .size(width = lensWidth, height = lensHeight)
-                    .shadow(20.dp, RoundedCornerShape(34.dp))
-                    .clip(RoundedCornerShape(34.dp))
-                    .background(
-                        androidx.compose.ui.graphics.Brush.linearGradient(
-                            listOf(
-                                androidx.compose.ui.graphics.Color(0xE63A3A43),
-                                androidx.compose.ui.graphics.Color(0xD91A1A22),
-                                androidx.compose.ui.graphics.Color(0xE6333444),
-                            ),
-                        ),
-                    )
-                    .border(1.4.dp, androidx.compose.ui.graphics.Brush.sweepGradient(
-                        listOf(
-                            androidx.compose.ui.graphics.Color(0xFFFF83D8),
-                            androidx.compose.ui.graphics.Color(0xFF75E4FF),
-                            androidx.compose.ui.graphics.Color(0xFFD7A0FF),
-                            androidx.compose.ui.graphics.Color(0xFFFFE5A1),
-                            androidx.compose.ui.graphics.Color(0xFFFF83D8),
-                        ),
-                    ), RoundedCornerShape(34.dp)),
+                    .offset(x = lensX, y = (-48).dp)
+                    .size(lensWidth, 76.dp)
+                    .graphicsLayer {
+                        scaleX = 1.06f
+                        scaleY = 1.06f
+                    }
+                    .shadow(22.dp, RoundedCornerShape(28.dp))
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xE63A414F), Color(0xD91A1E2A), Color(0xE63D344C))))
+                    .border(
+                        1.4.dp,
+                        Brush.sweepGradient(listOf(Color(0xFFFF83D8), Color(0xFF75E4FF), Color(0xFFD7A0FF), Color(0xFFFFE5A1), Color(0xFFFF83D8))),
+                        RoundedCornerShape(28.dp),
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Icon(item.selected, null, Modifier.size(34.dp), tint = androidx.compose.ui.graphics.Color.White)
+                    Icon(tabs[previewIndex].selected, null, Modifier.size(30.dp), tint = Color.White)
                     Spacer(Modifier.height(2.dp))
-                    Text(item.title, color = androidx.compose.ui.graphics.Color.White,
-                        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(tabs[previewIndex].title, color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -324,25 +337,19 @@ private fun MainShell(vm: GymViewModel) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            if (!imeVisible && !workoutFullscreen) {
-                if (liquidGlassEnabled) {
-                    LiquidGlassHoldBar(
-                        selectedTab = tab,
-                        onTabSelected = { tab = it; showProfile = false },
-                        modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 8.dp),
-                    )
-                } else {
-                    ClassicBottomBar(
-                        selectedTab = tab,
-                        onTabSelected = { tab = it; showProfile = false },
-                    )
-                }
+            if (!imeVisible && !workoutFullscreen && !liquidGlassEnabled) {
+                ClassicBottomBar(
+                    selectedTab = tab,
+                    onTabSelected = { tab = it; showProfile = false },
+                )
             }
         },
     ) { padding ->
+        Box(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxSize().then(
-                if (workoutFullscreen) Modifier else Modifier.padding(padding).consumeWindowInsets(padding).padding(horizontal = 18.dp),
+                if (workoutFullscreen) Modifier else Modifier.padding(padding).consumeWindowInsets(padding).padding(horizontal = 18.dp)
+                    .then(if (liquidGlassEnabled && !imeVisible) Modifier.padding(bottom = 88.dp) else Modifier),
             ),
         ) {
             if (!workoutFullscreen) Row(
@@ -393,6 +400,15 @@ private fun MainShell(vm: GymViewModel) {
                     },
                 )
             }
+        }
+        if (liquidGlassEnabled && !imeVisible && !workoutFullscreen) {
+            LiquidGlassHoldBar(
+                selectedTab = tab,
+                onTabSelected = { tab = it; showProfile = false },
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .navigationBarsPadding().padding(horizontal = 18.dp, vertical = 4.dp),
+            )
+        }
         }
     }
 }
