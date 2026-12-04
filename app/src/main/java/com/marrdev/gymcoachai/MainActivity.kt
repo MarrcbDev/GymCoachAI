@@ -134,6 +134,7 @@ private fun Onboarding(vm: GymViewModel) {
     }
 }
 
+/**
  * Barra inferior Liquid Glass inspirada en el efecto de lente iridiscente:
  * cristal oscuro translúcido, contorno nacarado y reflejo de arcoíris sutil.
  */
