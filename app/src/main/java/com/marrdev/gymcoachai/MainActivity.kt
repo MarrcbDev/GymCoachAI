@@ -130,7 +130,10 @@ private fun Onboarding(vm: GymViewModel) {
         // Sin Firebase configurado no hay nada que elegir: registro local directo.
         !vm.authAvailable -> RegistrationScreen(vm, onBack = null)
         vm.account != null || local -> RegistrationScreen(vm, onBack = { local = false })
-        else -> Welco/**
+        else -> WelcomeScreen(vm, onLocal = { local = true })
+    }
+}
+
  * Barra inferior Liquid Glass inspirada en el efecto de lente iridiscente:
  * cristal oscuro translúcido, contorno nacarado y reflejo de arcoíris sutil.
  */
@@ -262,11 +265,6 @@ private fun GlassBottomBar(
                             else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.66f),
                         )
                     }
-                }
-            }
-        }
-    }
-}
                 }
             }
         }
