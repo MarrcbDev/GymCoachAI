@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -129,14 +130,9 @@ private fun Onboarding(vm: GymViewModel) {
         // Sin Firebase configurado no hay nada que elegir: registro local directo.
         !vm.authAvailable -> RegistrationScreen(vm, onBack = null)
         vm.account != null || local -> RegistrationScreen(vm, onBack = { local = false })
-        else -> WelcomeScreen(vm, onLocal = { local = true })
-    }
-}
-
-/**
- * Barra inferior flotante con apariencia Liquid Glass.
- * El cristal se construye con transparencias, capas y reflejos para mantener
- * compatibilidad sin añadir dependencias externas.
+        else -> Welco/**
+ * Barra inferior Liquid Glass inspirada en el efecto de lente iridiscente:
+ * cristal oscuro translúcido, contorno nacarado y reflejo de arcoíris sutil.
  */
 @Composable
 private fun GlassBottomBar(
@@ -145,75 +141,132 @@ private fun GlassBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val rainbow = listOf(
+        androidx.compose.ui.graphics.Color(0x00FFFFFF),
+        androidx.compose.ui.graphics.Color(0x55FF6AD5),
+        androidx.compose.ui.graphics.Color(0x6677DFFF),
+        androidx.compose.ui.graphics.Color(0x55B58CFF),
+        androidx.compose.ui.graphics.Color(0x55FFE7A3),
+        androidx.compose.ui.graphics.Color(0x00FFFFFF),
+    )
+
     Surface(
         modifier = modifier
-            .height(70.dp)
+            .height(76.dp)
+            // El borde nacarado queda muy fino para que predomine el cristal oscuro.
             .border(
                 width = 1.dp,
-                brush = Brush.linearGradient(
-                    listOf(
-                        scheme.onSurface.copy(alpha = 0.34f),
-                        scheme.primary.copy(alpha = 0.22f),
-                        scheme.onSurface.copy(alpha = 0.08f),
-                    ),
-                ),
+                brush = Brush.sweepGradient(rainbow),
+                shape = CircleShape,
+            )
+            .border(
+                width = 0.5.dp,
+                color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.20f),
                 shape = CircleShape,
             ),
         shape = CircleShape,
-        color = scheme.surfaceContainerHigh.copy(alpha = 0.82f),
-        contentColor = scheme.onSurface,
-        shadowElevation = 16.dp,
-        tonalElevation = 8.dp,
+        color = androidx.compose.ui.graphics.Color(0xD9101013),
+        contentColor = androidx.compose.ui.graphics.Color.White,
+        shadowElevation = 22.dp,
+        tonalElevation = 0.dp,
     ) {
-        Row(
-            modifier = Modifier
+        Box(
+            Modifier
                 .fillMaxSize()
+                .clip(CircleShape)
                 .background(
                     Brush.verticalGradient(
-                        listOf(
-                            scheme.onSurface.copy(alpha = 0.055f),
-                            scheme.surface.copy(alpha = 0.02f),
-                            scheme.primary.copy(alpha = 0.035f),
+                        0f to androidx.compose.ui.graphics.Color.White.copy(alpha = 0.105f),
+                        0.22f to androidx.compose.ui.graphics.Color.White.copy(alpha = 0.025f),
+                        0.72f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.02f),
+                        1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.22f),
+                    ),
+                ),
+        ) {
+            // Reflejo superior, como una superficie de vidrio curvada.
+            Box(
+                Modifier
+                    .fillMaxWidth(0.72f)
+                    .height(1.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                androidx.compose.ui.graphics.Color.Transparent,
+                                androidx.compose.ui.graphics.Color.White.copy(alpha = 0.42f),
+                                androidx.compose.ui.graphics.Color.Transparent,
+                            ),
                         ),
                     ),
-                    CircleShape,
-                )
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            tabs.forEach { item ->
-                val selected = selectedTab == item.title
-                val icon = if (selected) item.selected else item.unselected
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(
-                            if (selected) scheme.primary.copy(alpha = 0.19f)
-                            else androidx.compose.ui.graphics.Color.Transparent,
-                            CircleShape,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 7.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                tabs.forEach { item ->
+                    val selected = selectedTab == item.title
+                    val icon = if (selected) item.selected else item.unselected
+                    val selectedScale by androidx.compose.animation.core.animateFloatAsState(
+                        targetValue = if (selected) 1f else 0.94f,
+                        animationSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = 0.72f,
+                            stiffness = 420f,
+                        ),
+                        label = "liquidGlassTabScale",
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                scaleX = selectedScale
+                                scaleY = selectedScale
+                            }
+                            .clip(CircleShape)
+                            .background(
+                                if (selected) Brush.verticalGradient(
+                                    listOf(
+                                        androidx.compose.ui.graphics.Color.White.copy(alpha = 0.16f),
+                                        androidx.compose.ui.graphics.Color.White.copy(alpha = 0.035f),
+                                    ),
+                                ) else Brush.verticalGradient(
+                                    listOf(
+                                        androidx.compose.ui.graphics.Color.Transparent,
+                                        androidx.compose.ui.graphics.Color.Transparent,
+                                    ),
+                                ),
+                                CircleShape,
+                            )
+                            .clickable { onTabSelected(item.title) }
+                            .padding(horizontal = 2.dp, vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = item.title,
+                            modifier = Modifier.size(22.dp),
+                            tint = if (selected) androidx.compose.ui.graphics.Color.White
+                            else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.62f),
                         )
-                        .clickable { onTabSelected(item.title) }
-                        .padding(horizontal = 2.dp, vertical = 5.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = item.title,
-                        modifier = Modifier.size(21.dp),
-                        tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = item.title,
-                        maxLines = 1,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) scheme.primary else scheme.onSurfaceVariant,
-                    )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = item.title,
+                            maxLines = 1,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) androidx.compose.ui.graphics.Color.White
+                            else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.66f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
                 }
             }
         }
