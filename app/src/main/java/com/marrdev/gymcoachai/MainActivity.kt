@@ -172,7 +172,6 @@ private fun LiquidGlassHoldBar(
     modifier: Modifier = Modifier,
 ) {
     var holding by remember { mutableStateOf(false) }
-    var pointerX by remember { mutableFloatStateOf(0f) }
     var previewIndex by remember { mutableIntStateOf(tabs.indexOfFirst { it.title == selectedTab }.coerceAtLeast(0)) }
     val selectedIndex = tabs.indexOfFirst { it.title == selectedTab }.coerceAtLeast(0)
     val activeIndex = if (holding) previewIndex else selectedIndex
@@ -181,37 +180,29 @@ private fun LiquidGlassHoldBar(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
         label = "glassTabOffset",
     )
+    val scheme = MaterialTheme.colorScheme
 
-    BoxWithConstraints(
-        modifier = modifier.height(82.dp),
-        contentAlignment = Alignment.Center,
-    ) {
+    BoxWithConstraints(modifier = modifier.height(76.dp), contentAlignment = Alignment.Center) {
         val itemWidth = maxWidth / tabs.size
         val capsuleShape = CircleShape
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(66.dp)
-                .shadow(18.dp, capsuleShape)
+                .height(62.dp)
+                .shadow(16.dp, capsuleShape)
                 .clip(capsuleShape)
-                .background(Color(0xA9161922))
-                .border(
-                    0.8.dp,
-                    Brush.sweepGradient(
-                        listOf(Color.White.copy(.42f), Color(0x9979DFFF), Color(0x99FF75D8), Color(0x99FFE7A3), Color.White.copy(.32f)),
-                    ),
-                    capsuleShape,
-                )
+                // Transparencia azul: deja ver el contenido que continúa por debajo.
+                .background(scheme.surfaceContainerHigh.copy(alpha = 0.70f))
+                .border(1.dp, scheme.primary.copy(alpha = 0.42f), capsuleShape)
                 .pointerInput(maxWidth, tabs.size) {
                     detectDragGesturesAfterLongPress(
                         onDragStart = { offset ->
                             holding = true
-                            pointerX = offset.x
                             previewIndex = (offset.x / size.width * tabs.size).toInt().coerceIn(tabs.indices)
                         },
                         onDrag = { change, _ ->
-                            pointerX = change.position.x.coerceIn(0f, size.width.toFloat())
-                            previewIndex = (pointerX / size.width * tabs.size).toInt().coerceIn(tabs.indices)
+                            val x = change.position.x.coerceIn(0f, size.width.toFloat())
+                            previewIndex = (x / size.width * tabs.size).toInt().coerceIn(tabs.indices)
                             change.consume()
                         },
                         onDragEnd = { holding = false; onTabSelected(tabs[previewIndex].title) },
@@ -219,21 +210,21 @@ private fun LiquidGlassHoldBar(
                     )
                 },
         ) {
-            // La pastilla seleccionada se desplaza dentro de la cápsula.
+            // Mini píldora azul que se desliza bajo el elemento activo.
             Box(
                 Modifier
                     .offset(x = itemWidth * animatedIndex)
                     .width(itemWidth)
                     .fillMaxHeight()
                     .padding(horizontal = 4.dp, vertical = 5.dp)
-                    .shadow(if (holding) 13.dp else 5.dp, CircleShape)
+                    .shadow(if (holding) 12.dp else 5.dp, CircleShape)
                     .clip(CircleShape)
                     .background(
-                        Brush.linearGradient(
-                            listOf(Color(0xBFFFFFFF), Color(0x55A9DFFF), Color(0x55FFB8E8), Color(0x99FFFFFF)),
+                        Brush.verticalGradient(
+                            listOf(scheme.primary.copy(alpha = 0.52f), scheme.secondary.copy(alpha = 0.30f), scheme.primaryContainer.copy(alpha = 0.56f)),
                         ),
                     )
-                    .border(0.8.dp, Color.White.copy(alpha = if (holding) .8f else .42f), CircleShape),
+                    .border(1.dp, scheme.primary.copy(alpha = if (holding) 0.78f else 0.48f), CircleShape),
             )
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 tabs.forEachIndexed { index, item ->
@@ -247,14 +238,14 @@ private fun LiquidGlassHoldBar(
                             if (active) item.selected else item.unselected,
                             contentDescription = item.title,
                             modifier = Modifier.size(22.dp),
-                            tint = Color.White.copy(alpha = if (active) 1f else .66f),
+                            tint = if (active) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.88f),
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(
                             item.title,
                             maxLines = 1,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = if (active) 1f else .68f),
+                            color = if (active) scheme.onSurface else scheme.onSurfaceVariant,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                         )
                     }
@@ -262,33 +253,19 @@ private fun LiquidGlassHoldBar(
             }
         }
 
+        // La lente de hold es solo una cápsula elevada: no repite el icono del menú.
         if (holding) {
-            val lensWidth = 82.dp
+            val lensWidth = 76.dp
             val lensX = (itemWidth * previewIndex + itemWidth / 2 - lensWidth / 2).coerceIn(0.dp, maxWidth - lensWidth)
             Box(
                 Modifier
                     .offset(x = lensX, y = (-48).dp)
-                    .size(lensWidth, 76.dp)
-                    .graphicsLayer {
-                        scaleX = 1.06f
-                        scaleY = 1.06f
-                    }
-                    .shadow(22.dp, RoundedCornerShape(28.dp))
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xE63A414F), Color(0xD91A1E2A), Color(0xE63D344C))))
-                    .border(
-                        1.4.dp,
-                        Brush.sweepGradient(listOf(Color(0xFFFF83D8), Color(0xFF75E4FF), Color(0xFFD7A0FF), Color(0xFFFFE5A1), Color(0xFFFF83D8))),
-                        RoundedCornerShape(28.dp),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Icon(tabs[previewIndex].selected, null, Modifier.size(30.dp), tint = Color.White)
-                    Spacer(Modifier.height(2.dp))
-                    Text(tabs[previewIndex].title, color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                }
-            }
+                    .size(lensWidth, 12.dp)
+                    .shadow(12.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(scheme.primary.copy(alpha = 0.82f))
+                    .border(1.dp, scheme.secondary.copy(alpha = 0.78f), CircleShape),
+            )
         }
     }
 }
@@ -348,8 +325,7 @@ private fun MainShell(vm: GymViewModel) {
         Box(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxSize().then(
-                if (workoutFullscreen) Modifier else Modifier.padding(padding).consumeWindowInsets(padding).padding(horizontal = 18.dp)
-                    .then(if (liquidGlassEnabled && !imeVisible) Modifier.padding(bottom = 88.dp) else Modifier),
+                if (workoutFullscreen) Modifier else Modifier.padding(padding).consumeWindowInsets(padding).padding(horizontal = 18.dp),
             ),
         ) {
             if (!workoutFullscreen) Row(
