@@ -255,7 +255,7 @@ private fun RewardAdBar(vm: GymViewModel) {
 }
 
 @Composable
-fun ChatScreen(vm: GymViewModel) {
+fun ChatScreen(vm: GymViewModel, liquidGlassEnabled: Boolean = false) {
     var input by remember { mutableStateOf("") }
     val context = LocalContext.current
     LaunchedEffect(vm.useBackend) { vm.onChatOpened() }
@@ -354,7 +354,31 @@ fun ChatScreen(vm: GymViewModel) {
             if (vm.busy) item { Text("El coach está pensando…", color = MaterialTheme.colorScheme.primary) }
         }
         vm.chatError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 4.dp)) }
-        Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 7.dp, bottom = if (liquidGlassEnabled) 18.dp else 8.dp)
+                .then(if (liquidGlassEnabled) Modifier
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(androidx.compose.ui.graphics.Brush.linearGradient(
+                        listOf(
+                            androidx.compose.ui.graphics.Color(0xB9272933),
+                            androidx.compose.ui.graphics.Color(0xA91A1B23),
+                            androidx.compose.ui.graphics.Color(0xB92A2637),
+                        ),
+                    ))
+                    .border(1.dp, androidx.compose.ui.graphics.Brush.sweepGradient(
+                        listOf(
+                            androidx.compose.ui.graphics.Color(0x99FF83D8),
+                            androidx.compose.ui.graphics.Color(0x9975E4FF),
+                            androidx.compose.ui.graphics.Color(0x99D7A0FF),
+                            androidx.compose.ui.graphics.Color(0x99FFE5A1),
+                            androidx.compose.ui.graphics.Color(0x99FF83D8),
+                        ),
+                    ), RoundedCornerShape(30.dp))
+                    .padding(horizontal = 8.dp, vertical = 5.dp) else Modifier),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             OutlinedTextField(
                 value = input,
                 onValueChange = { value -> input = if (vm.useBackend) value.take(150) else value },
@@ -362,6 +386,12 @@ fun ChatScreen(vm: GymViewModel) {
                 placeholder = { Text("Escribe tu consulta…") },
                 shape = RoundedCornerShape(26.dp), maxLines = 4,
                 supportingText = if (vm.useBackend) ({ Text("${input.length}/150 · versión gratuita") }) else null,
+                colors = if (liquidGlassEnabled) OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    focusedBorderColor = androidx.compose.ui.graphics.Color.White.copy(alpha = .42f),
+                    unfocusedBorderColor = androidx.compose.ui.graphics.Color.White.copy(alpha = .18f),
+                ) else OutlinedTextFieldDefaults.colors(),
             )
             Spacer(Modifier.width(8.dp))
             FilledIconButton(
@@ -377,7 +407,11 @@ fun ChatScreen(vm: GymViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: GymViewModel) {
+fun SettingsScreen(
+    vm: GymViewModel,
+    liquidGlassEnabled: Boolean = false,
+    onLiquidGlassChange: (Boolean) -> Unit = {},
+) {
     var keyInput by remember { mutableStateOf("") }
     var showKey by remember { mutableStateOf(false) }
     val dynamicAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -409,7 +443,28 @@ fun SettingsScreen(vm: GymViewModel) {
 
         SectionTitle("Apariencia")
         Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(Icons.Rounded.Layers)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Navegación Liquid Glass", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (liquidGlassEnabled) "Lupa iridiscente al mantener pulsada una pestaña."
+                            else "Diseño clásico de navegación.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = liquidGlassEnabled, onCheckedChange = onLiquidGlassChange)
+                }
+                Text(
+                    "Puedes cambiar entre el diseño original y Liquid Glass cuando quieras.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconBadge(Icons.Rounded.Palette)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
@@ -421,6 +476,7 @@ fun SettingsScreen(vm: GymViewModel) {
                     )
                 }
                 Switch(checked = vm.dynamicColor && dynamicAvailable, onCheckedChange = { vm.updateDynamicColor(it) }, enabled = dynamicAvailable)
+                }
             }
         }
 
