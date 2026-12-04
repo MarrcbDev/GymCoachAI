@@ -14,6 +14,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -129,6 +133,93 @@ private fun Onboarding(vm: GymViewModel) {
     }
 }
 
+/**
+ * Barra inferior flotante con apariencia Liquid Glass.
+ * El cristal se construye con transparencias, capas y reflejos para mantener
+ * compatibilidad sin añadir dependencias externas.
+ */
+@Composable
+private fun GlassBottomBar(
+    selectedTab: String,
+    onTabSelected: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier
+            .height(70.dp)
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    listOf(
+                        scheme.onSurface.copy(alpha = 0.34f),
+                        scheme.primary.copy(alpha = 0.22f),
+                        scheme.onSurface.copy(alpha = 0.08f),
+                    ),
+                ),
+                shape = CircleShape,
+            ),
+        shape = CircleShape,
+        color = scheme.surfaceContainerHigh.copy(alpha = 0.82f),
+        contentColor = scheme.onSurface,
+        shadowElevation = 16.dp,
+        tonalElevation = 8.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            scheme.onSurface.copy(alpha = 0.055f),
+                            scheme.surface.copy(alpha = 0.02f),
+                            scheme.primary.copy(alpha = 0.035f),
+                        ),
+                    ),
+                    CircleShape,
+                )
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            tabs.forEach { item ->
+                val selected = selectedTab == item.title
+                val icon = if (selected) item.selected else item.unselected
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(
+                            if (selected) scheme.primary.copy(alpha = 0.19f)
+                            else androidx.compose.ui.graphics.Color.Transparent,
+                            CircleShape,
+                        )
+                        .clickable { onTabSelected(item.title) }
+                        .padding(horizontal = 2.dp, vertical = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = item.title,
+                        modifier = Modifier.size(21.dp),
+                        tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = item.title,
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun MainShell(vm: GymViewModel) {
@@ -170,17 +261,14 @@ private fun MainShell(vm: GymViewModel) {
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             if (!imeVisible && !workoutFullscreen) {
-                NavigationBar {
-                    tabs.forEach { item ->
-                        val selected = tab == item.title
-                        NavigationBarItem(
-                            selected = selected && !showProfile,
-                            onClick = { tab = item.title; showProfile = false },
-                            icon = { Icon(if (selected) item.selected else item.unselected, contentDescription = null) },
-                            label = { Text(item.title, maxLines = 1) },
-                        )
-                    }
-                }
+                GlassBottomBar(
+                    selectedTab = tab,
+                    onTabSelected = { tab = it; showProfile = false },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                )
             }
         },
     ) { padding ->
