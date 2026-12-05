@@ -3,6 +3,7 @@ package com.marrdev.gymcoachai
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.view.HapticFeedbackConstants
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -66,6 +67,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.onClick
@@ -209,6 +211,13 @@ private fun LiquidGlassHoldBar(
     val lensAmount = lens.coerceIn(0f, 1.15f)
     val activeIndex = if (pressing) centerUnits.toInt().coerceIn(0, count - 1) else selectedIndex
 
+    // Vibración muy suave al tocar y cada vez que la lupa cambia de pestaña.
+    val view = LocalView.current
+    LaunchedEffect(pressing, activeIndex) {
+        if (pressing) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+    val distortion = remember { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) LensDistortion() else null }
+
     val barHeightPx = with(density) { GlassBarHeight.toPx() }
     val padPx = with(density) { 5.dp.toPx() }
     val itemPx = barWidthPx / count
@@ -267,9 +276,12 @@ private fun LiquidGlassHoldBar(
 
             // Lupa de vidrio: crece al tocar, sobresale de la barra y amplía los iconos que cubre.
             if (itemPx > 0f && lensAmount > 0.01f) {
-                val lensW = pillW + itemPx * 0.5f * lensAmount
-                val lensH = pillH + barHeightPx * 0.55f * lensAmount
-                val left = centerUnits * itemPx - lensW / 2
+                // La lupa nunca sale de la cápsula: crece solo hasta casi el alto y los bordes de la barra.
+                val edge = with(density) { 2.dp.toPx() }
+                val grow = lensAmount.coerceIn(0f, 1f)
+                val lensW = pillW + itemPx * 0.35f * grow
+                val lensH = pillH + (barHeightPx - 2 * edge - pillH) * grow
+                val left = (centerUnits * itemPx - lensW / 2).coerceAtMost(barWidthPx - lensW - edge).coerceAtLeast(edge)
                 val top = (barHeightPx - lensH) / 2
                 val leftPx = left.roundToInt()
                 val topPx = top.roundToInt()
@@ -282,7 +294,6 @@ private fun LiquidGlassHoldBar(
                         .offset { IntOffset(leftPx, topPx) }
                         .size(with(density) { lensW.toDp() }, with(density) { lensH.toDp() })
                         .alpha(lensAmount.coerceIn(0f, 1f))
-                        .shadow(18.dp, CircleShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
                         .clip(CircleShape)
                         .background(Color(0xFF15161B).copy(alpha = 0.58f)),
                 ) {
@@ -292,7 +303,13 @@ private fun LiquidGlassHoldBar(
                         interactive = false,
                         onSelect = {},
                         modifier = Modifier
-                            .graphicsLayer { scaleX = 1.28f; scaleY = 1.28f }
+                            .graphicsLayer {
+                                scaleX = 1.2f
+                                scaleY = 1.2f
+                                if (distortion != null) {
+                                    renderEffect = distortion.effect(lensWi.toFloat(), lensHi.toFloat(), 0.34f * lensAmount)
+                                }
+                            }
                             .layout { measurable, _ ->
                                 val placeable = measurable.measure(Constraints.fixed(barWi, barHi))
                                 layout(lensWi, lensHi) { placeable.place(-leftPx, -topPx) }
