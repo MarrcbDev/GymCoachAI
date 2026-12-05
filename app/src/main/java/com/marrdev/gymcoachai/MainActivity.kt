@@ -71,6 +71,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.semantics.Role
@@ -242,6 +243,25 @@ private fun LiquidGlassHoldBar(
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         fingerUnits = down.position.x / size.width * count
+                        // Un toque corto solo cambia de pestaña (la esfera mate se desliza). La lupa de vidrio
+                        // aparece únicamente al mantener pulsado o al arrastrar.
+                        val outcome = withTimeoutOrNull(170L) {
+                            var result = 0
+                            while (result == 0) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) {
+                                    result = 1
+                                } else if (kotlin.math.abs(change.position.x - down.position.x) > viewConfiguration.touchSlop) {
+                                    result = 2
+                                }
+                            }
+                            result
+                        }
+                        if (outcome == 1) {
+                            currentOnSelected(tabs[fingerUnits.toInt().coerceIn(0, count - 1)].title)
+                            return@awaitEachGesture
+                        }
                         pressing = true
                         var released = false
                         while (!released) {
@@ -259,30 +279,26 @@ private fun LiquidGlassHoldBar(
                     }
                 },
         ) {
-            val pillW = itemPx - 2 * padPx
-            val pillH = barHeightPx - 2 * padPx
+            // Misma geometría para la esfera mate (reposo) y la lupa de vidrio: nunca sale de la cápsula.
+            val edge = with(density) { 2.dp.toPx() }
+            val lensW = itemPx - 2 * padPx + itemPx * 0.35f
+            val lensH = barHeightPx - 2 * edge
+            val top = (barHeightPx - lensH) / 2
+            fun leftFor(center: Float): Float =
+                (center * itemPx - lensW / 2).coerceAtMost(barWidthPx - lensW - edge).coerceAtLeast(edge)
+            val showLens = itemPx > 0f && lensAmount > 0.01f
 
             if (itemPx > 0f) {
-                // Selector en reposo: píldora gris que se desliza entre pestañas.
+                // Esfera mate y opaca: es la única que se mueve al cambiar de sección (sin desenfoque ni shaders).
                 Box(
                     Modifier
-                        .offset { IntOffset((centerUnits * itemPx - pillW / 2).roundToInt(), padPx.roundToInt()) }
-                        .size(with(density) { pillW.toDp() }, with(density) { pillH.toDp() })
-                        .alpha((1f - lensAmount).coerceIn(0f, 1f))
+                        .offset { IntOffset(leftFor(centerUnits).roundToInt(), top.roundToInt()) }
+                        .size(with(density) { lensW.toDp() }, with(density) { lensH.toDp() })
+                        .alpha((1f - lensAmount * 3f).coerceIn(0f, 1f))
                         .clip(CircleShape)
-                        .background(scheme.onSurface.copy(alpha = 0.14f))
-                        .border(1.dp, scheme.onSurface.copy(alpha = 0.10f), CircleShape),
+                        .background(lerp(scheme.surfaceContainerHigh, scheme.onSurface, 0.16f)),
                 )
             }
-
-            // Geometría de la lupa: nunca sale de la cápsula (crece hasta casi el alto y los bordes de la barra).
-            val showLens = itemPx > 0f && lensAmount > 0.01f
-            val edge = with(density) { 2.dp.toPx() }
-            val grow = lensAmount.coerceIn(0f, 1f)
-            val lensW = pillW + itemPx * 0.35f * grow
-            val lensH = pillH + (barHeightPx - 2 * edge - pillH) * grow
-            val left = (centerUnits * itemPx - lensW / 2).coerceAtMost(barWidthPx - lensW - edge).coerceAtLeast(edge)
-            val top = (barHeightPx - lensH) / 2
 
             // Fila base: el icono que queda bajo la lupa desaparece; ahí solo se ve la versión distorsionada.
             GlassTabRow(
@@ -293,8 +309,9 @@ private fun LiquidGlassHoldBar(
                     .fillMaxSize()
                     .then(
                         if (showLens) Modifier.drawWithContent {
+                            val holeLeft = leftFor(centerUnits)
                             val hole = Path().apply {
-                                addRoundRect(RoundRect(left, top, left + lensW, top + lensH, CornerRadius(lensH / 2f)))
+                                addRoundRect(RoundRect(holeLeft, top, holeLeft + lensW, top + lensH, CornerRadius(lensH / 2f)))
                             }
                             clipPath(hole, clipOp = ClipOp.Difference) { this@drawWithContent.drawContent() }
                         } else Modifier,
@@ -303,6 +320,7 @@ private fun LiquidGlassHoldBar(
 
             // Lupa de vidrio: crece al tocar y muestra los iconos que cubre ampliados y con distorsión.
             if (showLens) {
+                val left = leftFor(centerUnits)
                 val leftPx = left.roundToInt()
                 val topPx = top.roundToInt()
                 val lensWi = lensW.roundToInt()
