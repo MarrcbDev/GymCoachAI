@@ -12,6 +12,19 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CardElevation
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.matchParentSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.Composable
@@ -235,4 +248,122 @@ internal fun softTick(view: android.view.View, amplitude: Int) {
     } else {
         view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
     }
+}
+
+/** Capa de esfera de cristal: profundidad en los bordes, brillo especular y reflejo inferior. */
+@Composable
+internal fun GlassOrbOverlay(modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Canvas(modifier) {
+        val s = size.minDimension
+        drawCircle(
+            Brush.radialGradient(
+                colors = listOf(Color.Transparent, Color.Transparent, scheme.primary.copy(alpha = 0.16f), Color.Black.copy(alpha = 0.40f)),
+                center = Offset(s * 0.42f, s * 0.38f),
+                radius = s * 0.80f,
+            ),
+        )
+        rotate(-28f, pivot = Offset(s * 0.36f, s * 0.2f)) {
+            drawOval(
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.78f), Color.White.copy(alpha = 0f)),
+                    startY = s * 0.08f,
+                    endY = s * 0.30f,
+                ),
+                topLeft = Offset(s * 0.20f, s * 0.08f),
+                size = Size(s * 0.36f, s * 0.22f),
+            )
+        }
+        drawArc(
+            Color.White.copy(alpha = 0.30f), 25f, 65f, false,
+            topLeft = Offset(s * 0.12f, s * 0.12f),
+            size = Size(s * 0.76f, s * 0.76f),
+            style = Stroke(s * 0.025f, cap = StrokeCap.Round),
+        )
+    }
+}
+
+/** Orbe pequeño de cristal teñido con el color del sistema. */
+@Composable
+internal fun GlassOrb(modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier
+            .shadow(8.dp, CircleShape, clip = false, ambientColor = scheme.primary, spotColor = scheme.primary)
+            .clip(CircleShape)
+            .background(scheme.primary.copy(alpha = 0.30f)),
+    ) {
+        GlassOrbOverlay(Modifier.matchParentSize())
+        Box(Modifier.matchParentSize().border(1.dp, Brush.verticalGradient(GlassRim), CircleShape))
+    }
+}
+
+/** Foto de perfil dentro de una esfera de cristal: la imagen se abomba como en una bola de vidrio. */
+@Composable
+internal fun GlassSphereAvatar(path: String, diameter: Dp, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val distortion = remember { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) LensDistortion() else null }
+    Box(
+        modifier
+            .size(diameter)
+            .shadow(20.dp, CircleShape, clip = false, ambientColor = scheme.primary, spotColor = scheme.primary),
+    ) {
+        ProfileAvatar(
+            path, diameter,
+            Modifier.graphicsLayer {
+                if (distortion != null) renderEffect = distortion.effect(this.size.width, this.size.height, 0.5f)
+            },
+        )
+        GlassOrbOverlay(Modifier.matchParentSize())
+        Box(
+            Modifier.matchParentSize().border(
+                1.5.dp,
+                Brush.sweepGradient(
+                    listOf(
+                        scheme.primary.copy(alpha = 0.85f), Color.White.copy(alpha = 0.45f), scheme.tertiary.copy(alpha = 0.85f),
+                        Color.White.copy(alpha = 0.45f), scheme.secondary.copy(alpha = 0.85f), Color.White.copy(alpha = 0.45f),
+                        scheme.primary.copy(alpha = 0.85f),
+                    ),
+                ),
+                CircleShape,
+            ),
+        )
+    }
+}
+
+/** AlertDialog de toda la app: con Liquid Glass activo recibe brillo y borde de vidrio (colores del sistema intactos). */
+@Composable
+fun AlertDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: @Composable (() -> Unit)? = null,
+    icon: @Composable (() -> Unit)? = null,
+    title: @Composable (() -> Unit)? = null,
+    text: @Composable (() -> Unit)? = null,
+    shape: Shape = AlertDialogDefaults.shape,
+    containerColor: Color = AlertDialogDefaults.containerColor,
+    iconContentColor: Color = AlertDialogDefaults.iconContentColor,
+    titleContentColor: Color = AlertDialogDefaults.titleContentColor,
+    textContentColor: Color = AlertDialogDefaults.textContentColor,
+    tonalElevation: Dp = AlertDialogDefaults.TonalElevation,
+    properties: DialogProperties = DialogProperties(),
+) {
+    val glass = LocalGlassBackdrop.current != null
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismissRequest,
+        confirmButton = confirmButton,
+        modifier = if (glass) modifier.glassSheen(shape) else modifier,
+        dismissButton = dismissButton,
+        icon = icon,
+        title = title,
+        text = text,
+        shape = shape,
+        containerColor = containerColor,
+        iconContentColor = iconContentColor,
+        titleContentColor = titleContentColor,
+        textContentColor = textContentColor,
+        tonalElevation = tonalElevation,
+        properties = properties,
+    )
 }

@@ -5,12 +5,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -241,11 +245,29 @@ private fun RunningWorkout(vm: GymViewModel, w: WorkoutState) {
         }
     }
 
+    val scheme = MaterialTheme.colorScheme
+    val glassOn = LocalGlassBackdrop.current != null
+    val workoutBackdrop = rememberGlassBackdrop()
+
     val progress = if (w.phase == Phase.DONE) 1f else (w.left.toFloat() / w.phaseTotal.coerceAtLeast(1)).coerceIn(0f, 1f)
     val anim by animateFloatAsState(progress, tween(850, easing = LinearEasing), label = "story-progress")
+
+    // La barra superior CRECE de 0 a 1 durante cada fase; al empezar una fase nueva vuelve a 0 sin animación hacia atrás.
+    val elapsedTarget = if (w.phase == Phase.DONE) 1f else (1f - progress).coerceIn(0f, 1f)
+    var previousElapsed by remember { mutableFloatStateOf(0f) }
+    val grown by animateFloatAsState(
+        targetValue = elapsedTarget,
+        animationSpec = if (elapsedTarget + 0.2f < previousElapsed) snap<Float>() else tween<Float>(850, easing = LinearEasing),
+        label = "story-grow",
+    )
+    SideEffect { previousElapsed = elapsedTarget }
+
     val isRest = w.phase == Phase.REST
     val isDone = w.phase == Phase.DONE
-    val accent = if (isRest) Color(0xFF31C7B2) else Color(0xFF55A7FF)
+    // Colores del sistema (Material You): trabajo = primario, descanso = terciario.
+    val accent = if (isRest) scheme.tertiary else scheme.primary
+    val onAccent = if (isRest) scheme.onTertiary else scheme.onPrimary
+    val ink = scheme.onBackground
     val title = when (w.phase) {
         Phase.WORK -> "A ENTRENAR"
         Phase.REST -> "RECUPERA"
@@ -254,39 +276,55 @@ private fun RunningWorkout(vm: GymViewModel, w: WorkoutState) {
     }
     val nextExercise = if (w.exercises.isNotEmpty() && w.round < w.rounds) w.exercises[w.round % w.exercises.size] else ""
 
-    Box(
-        Modifier.fillMaxSize().background(
-            Brush.linearGradient(
-                if (isRest) listOf(Color(0xFF071E25), Color(0xFF102F39), Color(0xFF080D18))
-                else listOf(Color(0xFF071426), Color(0xFF101E3A), Color(0xFF090D19)),
-            ),
-        ),
-    ) {
+    Box(Modifier.fillMaxSize()) {
+        // Fondo (también es lo que el vidrio desenfoca): degradado y destellos con los colores del sistema.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .recordBackdrop(workoutBackdrop)
+                .background(
+                    Brush.linearGradient(
+                        listOf(lerp(scheme.background, accent, 0.22f), scheme.background, lerp(scheme.background, scheme.secondary, 0.16f)),
+                    ),
+                )
+                .drawBehind {
+                    val c1 = Offset(size.width * 0.85f, size.height * 0.22f)
+                    drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.45f), Color.Transparent), center = c1, radius = size.width * 0.7f), radius = size.width * 0.7f, center = c1)
+                    val c2 = Offset(size.width * 0.10f, size.height * 0.78f)
+                    drawCircle(Brush.radialGradient(listOf(scheme.secondary.copy(alpha = 0.35f), Color.Transparent), center = c2, radius = size.width * 0.8f), radius = size.width * 0.8f, center = c2)
+                },
+        )
         Column(
             Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Segmentos superiores al estilo de historias: uno por ronda, con avance de fase.
+            // Segmentos superiores al estilo de historias: uno por ronda; el actual crece con la fase.
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 repeat(w.rounds.coerceIn(1, 30)) { index ->
                     val segmentProgress = when {
                         isDone || index < w.round - 1 -> 1f
                         index > w.round - 1 -> 0f
-                        else -> anim
+                        else -> grown
                     }
-                    Box(Modifier.weight(1f).height(4.dp).background(Color.White.copy(alpha = 0.22f), RoundedCornerShape(8.dp))) {
-                        Box(Modifier.fillMaxWidth(segmentProgress).fillMaxHeight().background(Color.White, RoundedCornerShape(8.dp)))
+                    Box(Modifier.weight(1f).height(6.dp).background(ink.copy(alpha = 0.18f), RoundedCornerShape(8.dp))) {
+                        Box(Modifier.fillMaxWidth(segmentProgress).fillMaxHeight().background(accent, RoundedCornerShape(8.dp)))
                     }
                 }
             }
 
-            Row(Modifier.fillMaxWidth().padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 18.dp)
+                    .then(if (glassOn) Modifier.liquidGlass(RoundedCornerShape(28.dp), workoutBackdrop).padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp) else Modifier),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(Modifier.weight(1f)) {
-                    Text(w.routineName.ifBlank { w.mode }.uppercase(), color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelLarge, letterSpacing = 1.4.sp)
-                    Text("RONDA ${w.round} / ${w.rounds}", color = Color.White.copy(alpha = .55f), style = MaterialTheme.typography.labelMedium)
+                    Text(w.routineName.ifBlank { w.mode }.uppercase(), color = ink.copy(alpha = .78f), style = MaterialTheme.typography.labelLarge, letterSpacing = 1.4.sp)
+                    Text("RONDA ${w.round} / ${w.rounds}", color = ink.copy(alpha = .60f), style = MaterialTheme.typography.labelMedium)
                 }
                 IconButton(onClick = { vm.finishWorkout() }) {
-                    Icon(Icons.Rounded.Close, "Terminar entrenamiento", tint = Color.White)
+                    Icon(Icons.Rounded.Close, "Terminar entrenamiento", tint = ink)
                 }
             }
 
@@ -299,46 +337,57 @@ private fun RunningWorkout(vm: GymViewModel, w: WorkoutState) {
                     isRest -> "Tómate un respiro"
                     else -> w.currentExercise.ifBlank { w.mode }
                 },
-                color = Color.White, style = MaterialTheme.typography.headlineMedium,
+                color = ink, style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
             )
             if (isRest && nextExercise.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
-                Text("SIGUIENTE: $nextExercise", color = Color.White.copy(alpha = .65f), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                Text("SIGUIENTE: $nextExercise", color = ink.copy(alpha = .68f), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
             }
             Spacer(Modifier.height(30.dp))
 
-            Box(Modifier.size(270.dp), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .size(270.dp)
+                    .then(if (glassOn) Modifier.liquidGlass(CircleShape, workoutBackdrop, elevation = 14.dp) else Modifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.fillMaxSize().padding(if (glassOn) 12.dp else 0.dp)) {
                     val stroke = 13.dp.toPx()
                     val topLeft = Offset(stroke / 2, stroke / 2)
                     val arcSize = Size(size.width - stroke, size.height - stroke)
-                    drawArc(Color.White.copy(alpha = .13f), 0f, 360f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+                    drawArc(ink.copy(alpha = .13f), 0f, 360f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
                     rotate(-90f) {
-                        drawArc(brush = Brush.sweepGradient(listOf(accent, Color.White, accent)), startAngle = 0f,
+                        drawArc(brush = Brush.sweepGradient(listOf(accent, ink, accent)), startAngle = 0f,
                             sweepAngle = 360f * anim, useCenter = false, topLeft = topLeft, size = arcSize,
                             style = Stroke(stroke, cap = StrokeCap.Round))
                     }
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(fmtClock(if (isDone) w.elapsed else w.left), color = Color.White, fontSize = 62.sp, fontWeight = FontWeight.Black)
-                    Text(if (isDone) "TIEMPO TOTAL" else if (isRest) "DESCANSO" else "TIEMPO RESTANTE", color = Color.White.copy(alpha = .58f), style = MaterialTheme.typography.labelMedium, letterSpacing = 1.5.sp)
+                    Text(fmtClock(if (isDone) w.elapsed else w.left), color = ink, fontSize = 62.sp, fontWeight = FontWeight.Black)
+                    Text(if (isDone) "TIEMPO TOTAL" else if (isRest) "DESCANSO" else "TIEMPO RESTANTE", color = ink.copy(alpha = .62f), style = MaterialTheme.typography.labelMedium, letterSpacing = 1.5.sp)
                 }
             }
             Spacer(Modifier.weight(1f))
 
-            if (isDone) {
-                Button(onClick = { vm.resetWorkout() }, modifier = Modifier.fillMaxWidth().height(58.dp), colors = ButtonDefaults.buttonColors(containerColor = accent)) {
-                    Text("FINALIZAR", fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                }
-            } else {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = { vm.finishWorkout() }, modifier = Modifier.weight(1f).height(58.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = .35f)), colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)) {
-                        Icon(Icons.Rounded.Stop, null); Spacer(Modifier.width(6.dp)); Text("Terminar")
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .then(if (glassOn) Modifier.liquidGlass(RoundedCornerShape(36.dp), workoutBackdrop, elevation = 10.dp).padding(10.dp) else Modifier),
+            ) {
+                if (isDone) {
+                    Button(onClick = { vm.resetWorkout() }, modifier = Modifier.fillMaxWidth().height(58.dp), colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent)) {
+                        Text("FINALIZAR", fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     }
-                    Button(onClick = { vm.togglePause() }, modifier = Modifier.weight(1.35f).height(58.dp), colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF07111E))) {
-                        Icon(if (w.running) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null)
-                        Spacer(Modifier.width(7.dp)); Text(if (w.running) "PAUSAR" else "CONTINUAR", fontWeight = FontWeight.Bold)
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedButton(onClick = { vm.finishWorkout() }, modifier = Modifier.weight(1f).height(58.dp), border = androidx.compose.foundation.BorderStroke(1.dp, ink.copy(alpha = .35f)), colors = ButtonDefaults.outlinedButtonColors(contentColor = ink)) {
+                            Icon(Icons.Rounded.Stop, null); Spacer(Modifier.width(6.dp)); Text("Terminar")
+                        }
+                        Button(onClick = { vm.togglePause() }, modifier = Modifier.weight(1.35f).height(58.dp), colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent)) {
+                            Icon(if (w.running) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null)
+                            Spacer(Modifier.width(7.dp)); Text(if (w.running) "PAUSAR" else "CONTINUAR", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -281,6 +282,18 @@ fun ChatScreen(vm: GymViewModel, liquidGlassEnabled: Boolean = false) {
     val count = vm.messages.size + if (vm.busy) 1 else 0
     LaunchedEffect(count) { if (count > 0) listState.animateScrollToItem(count - 1) }
 
+    // Al abrir el teclado para escribir, el chat baja hasta el último mensaje y sigue la animación del teclado.
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    LaunchedEffect(imeBottom) {
+        if (imeBottom > 0) {
+            val total = listState.layoutInfo.totalItemsCount
+            if (total > 0) {
+                listState.scrollToItem(total - 1)
+                listState.scrollBy(100_000f)
+            }
+        }
+    }
+
     val glass = liquidGlassEnabled
     // Capa propia del chat: la lista se graba aquí y el input de vidrio la desenfoca desde abajo.
     val chatBackdrop = rememberGlassBackdrop()
@@ -387,6 +400,12 @@ fun ChatScreen(vm: GymViewModel, liquidGlassEnabled: Boolean = false) {
                                 shape = bubbleShape,
                             ) { Text(msg.content, Modifier.widthIn(max = 300.dp).padding(horizontal = 14.dp, vertical = 10.dp)) }
                         }
+                        Text(
+                            chatTime(context, msg.createdAt),
+                            modifier = Modifier.padding(top = 3.dp, start = 6.dp, end = 6.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                        )
                         msg.suggestions.forEachIndexed { index, s ->
                             FilledTonalButton(
                                 onClick = { vm.applySuggestion(msg.id, index) },
@@ -417,6 +436,17 @@ fun ChatScreen(vm: GymViewModel, liquidGlassEnabled: Boolean = false) {
             ChatInputRow(vm, input, { input = it }, glass = false, backdrop = null)
         }
     }
+}
+
+/** Hora de envío en el formato del sistema (12/24 h); si no es de hoy, antepone la fecha corta. */
+private fun chatTime(context: android.content.Context, millis: Long): String {
+    val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(millis))
+    if (android.text.format.DateUtils.isToday(millis)) return time
+    val day = android.text.format.DateUtils.formatDateTime(
+        context, millis,
+        android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_ABBREV_ALL,
+    )
+    return "$day · $time"
 }
 
 /** Campo de texto + botón de enviar. En modo Liquid Glass va dentro de una cápsula de vidrio que desenfoca los mensajes. */
@@ -732,7 +762,13 @@ private fun ColumnScope.ProfileFormFields(
     run {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Box {
-                ProfileAvatar(photo, 112.dp)
+                if (LocalGlassBackdrop.current != null) {
+                    GlassSphereAvatar(photo, 128.dp)
+                    GlassOrb(Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-4).dp).size(26.dp))
+                    GlassOrb(Modifier.align(Alignment.TopStart).offset(x = (-6).dp, y = 10.dp).size(14.dp))
+                } else {
+                    ProfileAvatar(photo, 112.dp)
+                }
                 FilledIconButton(
                     onClick = { pickPhoto() },
                     modifier = Modifier.align(Alignment.BottomEnd).size(36.dp),

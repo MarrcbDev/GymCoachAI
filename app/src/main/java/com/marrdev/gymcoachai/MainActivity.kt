@@ -490,7 +490,8 @@ private fun MainShell(vm: GymViewModel) {
                     fontWeight = FontWeight.Bold,
                 )
                 IconButton(onClick = { showProfile = !showProfile }) {
-                    ProfileAvatar(vm.user?.imagePath ?: "", 40.dp)
+                    if (liquidGlassEnabled) GlassSphereAvatar(vm.user?.imagePath ?: "", 40.dp)
+                    else ProfileAvatar(vm.user?.imagePath ?: "", 40.dp)
                 }
             }
 
@@ -501,7 +502,8 @@ private fun MainShell(vm: GymViewModel) {
                     shape = RoundedCornerShape(50),
                     color = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(bottom = 10.dp),
+                    modifier = Modifier.padding(bottom = 10.dp)
+                        .then(if (liquidGlassEnabled) Modifier.glassSheen(RoundedCornerShape(50)) else Modifier),
                 ) {
                     Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Timer, null, Modifier.size(18.dp))
