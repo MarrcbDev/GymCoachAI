@@ -281,7 +281,8 @@ private fun LiquidGlassHoldBar(
         ) {
             // Misma geometría para la esfera mate (reposo) y la lupa de vidrio: nunca sale de la cápsula.
             val edge = with(density) { 2.dp.toPx() }
-            val lensW = itemPx - 2 * padPx + itemPx * 0.35f
+            // El ancho es el de una pestaña: en los extremos la esfera no puede invadir la pestaña vecina.
+            val lensW = itemPx - 2 * edge
             val lensH = barHeightPx - 2 * edge
             val top = (barHeightPx - lensH) / 2
             fun leftFor(center: Float): Float =
