@@ -3,7 +3,6 @@ package com.marrdev.gymcoachai
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
-import android.view.HapticFeedbackConstants
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -68,6 +67,12 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.onClick
@@ -213,9 +218,12 @@ private fun LiquidGlassHoldBar(
 
     // Vibración muy suave al tocar y cada vez que la lupa cambia de pestaña.
     val view = LocalView.current
+    var wasPressing by remember { mutableStateOf(false) }
     LaunchedEffect(pressing, activeIndex) {
-        if (pressing) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        if (pressing) softTick(view, if (!wasPressing) 20 else 12)
+        wasPressing = pressing
     }
+    val scheme = MaterialTheme.colorScheme
     val distortion = remember { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) LensDistortion() else null }
 
     val barHeightPx = with(density) { GlassBarHeight.toPx() }
@@ -262,27 +270,39 @@ private fun LiquidGlassHoldBar(
                         .size(with(density) { pillW.toDp() }, with(density) { pillH.toDp() })
                         .alpha((1f - lensAmount).coerceIn(0f, 1f))
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.15f))
-                        .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape),
+                        .background(scheme.onSurface.copy(alpha = 0.14f))
+                        .border(1.dp, scheme.onSurface.copy(alpha = 0.10f), CircleShape),
                 )
             }
 
+            // Geometría de la lupa: nunca sale de la cápsula (crece hasta casi el alto y los bordes de la barra).
+            val showLens = itemPx > 0f && lensAmount > 0.01f
+            val edge = with(density) { 2.dp.toPx() }
+            val grow = lensAmount.coerceIn(0f, 1f)
+            val lensW = pillW + itemPx * 0.35f * grow
+            val lensH = pillH + (barHeightPx - 2 * edge - pillH) * grow
+            val left = (centerUnits * itemPx - lensW / 2).coerceAtMost(barWidthPx - lensW - edge).coerceAtLeast(edge)
+            val top = (barHeightPx - lensH) / 2
+
+            // Fila base: el icono que queda bajo la lupa desaparece; ahí solo se ve la versión distorsionada.
             GlassTabRow(
                 activeIndex = activeIndex,
                 interactive = true,
                 onSelect = { currentOnSelected(it) },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (showLens) Modifier.drawWithContent {
+                            val hole = Path().apply {
+                                addRoundRect(RoundRect(left, top, left + lensW, top + lensH, CornerRadius(lensH / 2f)))
+                            }
+                            clipPath(hole, clipOp = ClipOp.Difference) { this@drawWithContent.drawContent() }
+                        } else Modifier,
+                    ),
             )
 
-            // Lupa de vidrio: crece al tocar, sobresale de la barra y amplía los iconos que cubre.
-            if (itemPx > 0f && lensAmount > 0.01f) {
-                // La lupa nunca sale de la cápsula: crece solo hasta casi el alto y los bordes de la barra.
-                val edge = with(density) { 2.dp.toPx() }
-                val grow = lensAmount.coerceIn(0f, 1f)
-                val lensW = pillW + itemPx * 0.35f * grow
-                val lensH = pillH + (barHeightPx - 2 * edge - pillH) * grow
-                val left = (centerUnits * itemPx - lensW / 2).coerceAtMost(barWidthPx - lensW - edge).coerceAtLeast(edge)
-                val top = (barHeightPx - lensH) / 2
+            // Lupa de vidrio: crece al tocar y muestra los iconos que cubre ampliados y con distorsión.
+            if (showLens) {
                 val leftPx = left.roundToInt()
                 val topPx = top.roundToInt()
                 val lensWi = lensW.roundToInt()
@@ -293,9 +313,9 @@ private fun LiquidGlassHoldBar(
                     Modifier
                         .offset { IntOffset(leftPx, topPx) }
                         .size(with(density) { lensW.toDp() }, with(density) { lensH.toDp() })
-                        .alpha(lensAmount.coerceIn(0f, 1f))
+                        .alpha((lensAmount * 3f).coerceIn(0f, 1f))
                         .clip(CircleShape)
-                        .background(Color(0xFF15161B).copy(alpha = 0.58f)),
+                        .background(scheme.surfaceContainerHighest.copy(alpha = 0.60f)),
                 ) {
                     // Copia de la barra ampliada alrededor del centro de la lupa (efecto de refracción).
                     GlassTabRow(
@@ -304,10 +324,10 @@ private fun LiquidGlassHoldBar(
                         onSelect = {},
                         modifier = Modifier
                             .graphicsLayer {
-                                scaleX = 1.2f
-                                scaleY = 1.2f
+                                scaleX = 1.12f
+                                scaleY = 1.12f
                                 if (distortion != null) {
-                                    renderEffect = distortion.effect(lensWi.toFloat(), lensHi.toFloat(), 0.34f * lensAmount)
+                                    renderEffect = distortion.effect(lensWi.toFloat(), lensHi.toFloat(), 0.22f * lensAmount)
                                 }
                             }
                             .layout { measurable, _ ->
@@ -324,8 +344,9 @@ private fun LiquidGlassHoldBar(
                                 1.5.dp,
                                 Brush.sweepGradient(
                                     listOf(
-                                        Color(0xCC7FD8FF), Color(0x66FFFFFF), Color(0xCCFF9AD5),
-                                        Color(0x66FFFFFF), Color(0xCCFFD58A), Color(0x66FFFFFF), Color(0xCC7FD8FF),
+                                        scheme.primary.copy(alpha = 0.80f), Color.White.copy(alpha = 0.40f), scheme.tertiary.copy(alpha = 0.80f),
+                                        Color.White.copy(alpha = 0.40f), scheme.secondary.copy(alpha = 0.80f), Color.White.copy(alpha = 0.40f),
+                                        scheme.primary.copy(alpha = 0.80f),
                                     ),
                                 ),
                                 CircleShape,

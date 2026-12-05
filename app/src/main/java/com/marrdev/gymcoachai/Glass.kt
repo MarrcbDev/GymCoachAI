@@ -7,6 +7,13 @@ import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.material3.CardColors
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CardElevation
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -79,7 +86,7 @@ internal fun Modifier.recordBackdrop(backdrop: GlassBackdrop): Modifier = this
 
 /** Dibuja detrás del elemento la capa de fondo, desenfocada (Android 12+). Sin fondo o en Android < 12 no hace nada. */
 @Composable
-internal fun Modifier.glassBlur(backdrop: GlassBackdrop?, radius: Dp = 38.dp): Modifier {
+internal fun Modifier.glassBlur(backdrop: GlassBackdrop?, radius: Dp = 64.dp): Modifier {
     val blurLayer = rememberGraphicsLayer()
     var position by remember { mutableStateOf(Offset.Zero) }
     val radiusPx = with(LocalDensity.current) { radius.toPx() }
@@ -100,8 +107,6 @@ internal fun Modifier.glassBlur(backdrop: GlassBackdrop?, radius: Dp = 38.dp): M
         }
 }
 
-private val GlassTint = Color(0xFF0B0C10).copy(alpha = 0.76f)
-
 private val GlassRim = listOf(
     Color.White.copy(alpha = 0.36f),
     Color.White.copy(alpha = 0.07f),
@@ -116,7 +121,7 @@ private val GlassRim = listOf(
 internal fun Modifier.liquidGlass(
     shape: Shape,
     backdrop: GlassBackdrop? = null,
-    tint: Color = GlassTint,
+    tint: Color = Color.Unspecified,
     elevation: Dp = 0.dp,
 ): Modifier = this
     .then(
@@ -125,7 +130,7 @@ internal fun Modifier.liquidGlass(
     )
     .clip(shape)
     .glassBlur(backdrop)
-    .background(tint)
+    .background(if (tint == Color.Unspecified) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f) else tint)
     .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.11f), Color.Transparent, Color.White.copy(alpha = 0.04f))))
     .border(1.dp, Brush.verticalGradient(GlassRim), shape)
 
@@ -155,5 +160,79 @@ internal class LensDistortion {
         shader.setFloatUniform("size", width, height)
         shader.setFloatUniform("strength", strength)
         return android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
+    }
+}
+
+/** Brillo superior y borde con reflejo sobre cualquier contenedor, sin tocar sus colores (Material You). */
+internal fun Modifier.glassSheen(shape: Shape): Modifier = this
+    .clip(shape)
+    .drawWithContent {
+        drawContent()
+        drawRect(
+            Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = 0.10f), Color.Transparent),
+                endY = size.height * 0.65f,
+            ),
+        )
+    }
+    .border(1.dp, Brush.verticalGradient(GlassRim), shape)
+
+/**
+ * Sustituye a material3.Card en toda la app: con Liquid Glass activo añade brillo y borde de vidrio
+ * manteniendo los colores del tema; apagado, es exactamente la Card normal.
+ */
+@Composable
+fun Card(
+    modifier: Modifier = Modifier,
+    shape: Shape = CardDefaults.shape,
+    colors: CardColors = CardDefaults.cardColors(),
+    elevation: CardElevation = CardDefaults.cardElevation(),
+    border: BorderStroke? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val glass = LocalGlassBackdrop.current != null
+    androidx.compose.material3.Card(
+        modifier = if (glass) modifier.glassSheen(shape) else modifier,
+        shape = shape,
+        colors = colors,
+        elevation = elevation,
+        border = border,
+        content = content,
+    )
+}
+
+@Composable
+fun Card(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = CardDefaults.shape,
+    colors: CardColors = CardDefaults.cardColors(),
+    elevation: CardElevation = CardDefaults.cardElevation(),
+    border: BorderStroke? = null,
+    interactionSource: MutableInteractionSource? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val glass = LocalGlassBackdrop.current != null
+    androidx.compose.material3.Card(
+        onClick = onClick,
+        modifier = if (glass) modifier.glassSheen(shape) else modifier,
+        enabled = enabled,
+        shape = shape,
+        colors = colors,
+        elevation = elevation,
+        border = border,
+        interactionSource = interactionSource,
+        content = content,
+    )
+}
+
+/** Toque muy suave: vibración de ~7 ms con poca amplitud (si el motor no permite amplitud, el tic estándar del sistema). */
+internal fun softTick(view: android.view.View, amplitude: Int) {
+    val vibrator = view.context.getSystemService(android.os.Vibrator::class.java)
+    if (vibrator != null && vibrator.hasAmplitudeControl()) {
+        vibrator.vibrate(android.os.VibrationEffect.createOneShot(7, amplitude.coerceIn(1, 255)))
+    } else {
+        view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
     }
 }
