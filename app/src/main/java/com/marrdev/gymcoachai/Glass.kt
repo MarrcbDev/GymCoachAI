@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -297,36 +298,55 @@ internal fun GlassOrb(modifier: Modifier = Modifier) {
     }
 }
 
-/** Foto de perfil dentro de una esfera de cristal: la imagen se abomba como en una bola de vidrio. */
+/**
+ * Foto de perfil como un ojo de buey de cristal: borde exterior claro, anillo oscuro y la foto
+ * (sin deformar) en el centro, con un leve reflejo de vidrio encima.
+ */
 @Composable
 internal fun GlassSphereAvatar(path: String, diameter: Dp, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val distortion = remember { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) LensDistortion() else null }
     Box(
         modifier
             .size(diameter)
-            .shadow(20.dp, CircleShape, clip = false, ambientColor = scheme.primary, spotColor = scheme.primary),
-    ) {
-        ProfileAvatar(
-            path, diameter,
-            Modifier.graphicsLayer {
-                if (distortion != null) renderEffect = distortion.effect(this.size.width, this.size.height, 0.5f)
-            },
-        )
-        GlassOrbOverlay(Modifier.matchParentSize())
-        Box(
-            Modifier.matchParentSize().border(
+            .shadow(18.dp, CircleShape, clip = false, ambientColor = scheme.primary, spotColor = scheme.primary)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.92f))
+            .border(
                 1.5.dp,
-                Brush.sweepGradient(
-                    listOf(
-                        scheme.primary.copy(alpha = 0.85f), Color.White.copy(alpha = 0.45f), scheme.tertiary.copy(alpha = 0.85f),
-                        Color.White.copy(alpha = 0.45f), scheme.secondary.copy(alpha = 0.85f), Color.White.copy(alpha = 0.45f),
-                        scheme.primary.copy(alpha = 0.85f),
-                    ),
-                ),
+                Brush.linearGradient(listOf(Color.White.copy(alpha = 0.75f), Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.45f))),
                 CircleShape,
             ),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Foto centrada, tal cual (sin lupa).
+        ProfileAvatar(
+            path, diameter * 0.68f,
+            Modifier.border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
         )
+        // Reflejos de cristal: sobre el anillo (arco) y un velo suave sobre la foto.
+        Canvas(Modifier.matchParentSize()) {
+            val s = size.minDimension
+            drawArc(
+                Color.White.copy(alpha = 0.40f), 200f, 70f, false,
+                topLeft = Offset(s * 0.05f, s * 0.05f), size = Size(s * 0.90f, s * 0.90f),
+                style = Stroke(s * 0.018f, cap = StrokeCap.Round),
+            )
+            drawArc(
+                Color.White.copy(alpha = 0.18f), 20f, 50f, false,
+                topLeft = Offset(s * 0.05f, s * 0.05f), size = Size(s * 0.90f, s * 0.90f),
+                style = Stroke(s * 0.014f, cap = StrokeCap.Round),
+            )
+            val photo = s * 0.68f
+            val photoTop = (s - photo) / 2f
+            drawCircle(
+                Brush.linearGradient(
+                    listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                    start = Offset(photoTop, photoTop),
+                    end = Offset(photoTop + photo * 0.7f, photoTop + photo * 0.7f),
+                ),
+                radius = photo / 2f,
+            )
+        }
     }
 }
 

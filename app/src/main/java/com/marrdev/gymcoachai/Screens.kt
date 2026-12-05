@@ -763,9 +763,7 @@ private fun ColumnScope.ProfileFormFields(
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Box {
                 if (LocalGlassBackdrop.current != null) {
-                    GlassSphereAvatar(photo, 128.dp)
-                    GlassOrb(Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-4).dp).size(26.dp))
-                    GlassOrb(Modifier.align(Alignment.TopStart).offset(x = (-6).dp, y = 10.dp).size(14.dp))
+                    GlassSphereAvatar(photo, 160.dp)
                 } else {
                     ProfileAvatar(photo, 112.dp)
                 }

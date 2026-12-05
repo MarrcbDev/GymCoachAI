@@ -490,8 +490,10 @@ private fun MainShell(vm: GymViewModel) {
                     fontWeight = FontWeight.Bold,
                 )
                 IconButton(onClick = { showProfile = !showProfile }) {
-                    if (liquidGlassEnabled) GlassSphereAvatar(vm.user?.imagePath ?: "", 40.dp)
-                    else ProfileAvatar(vm.user?.imagePath ?: "", 40.dp)
+                    ProfileAvatar(
+                        vm.user?.imagePath ?: "", 40.dp,
+                        if (liquidGlassEnabled) Modifier.border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.10f))), CircleShape) else Modifier,
+                    )
                 }
             }
 
